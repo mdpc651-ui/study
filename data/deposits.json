@@ -1,0 +1,34 @@
+{
+  "deposits": [
+    {
+      "orderNumber": "RC20261202131641c31764c",
+      "userId": "4ef65b42-5761-4a10-99ca-8883e358ab1a",
+      "method": "bKash",
+      "channel": "bKash-Super",
+      "amount": 500,
+      "status": "Pending",
+      "trxId": null,
+      "createdAt": "2026-12-02T13:16:41.198Z"
+    },
+    {
+      "orderNumber": "RC202612021316417c9783b",
+      "userId": "4ef65b42-5761-4a10-99ca-8883e358ab1a",
+      "method": "Nagad",
+      "channel": "Nagad-Super",
+      "amount": 100,
+      "status": "Pending",
+      "trxId": null,
+      "createdAt": "2026-12-02T13:16:41.191Z"
+    },
+    {
+      "orderNumber": "RC20261130094800ee43cc2",
+      "userId": "1ffa0763-ad29-4041-a52e-9fca3e36bfac",
+      "method": "Nagad",
+      "channel": "PopoPay-PSNA",
+      "amount": 500,
+      "status": "Pending",
+      "trxId": null,
+      "createdAt": "2026-11-30T09:48:00.911Z"
+    }
+  ]
+}

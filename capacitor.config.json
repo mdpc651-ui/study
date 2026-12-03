@@ -1,0 +1,17 @@
+{
+  "appId": "com.zyrobet.app",
+  "appName": "ZYRO BET",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "allowNavigation": [
+      "ais-pre-ezk47nv73gekex6wnpalgk-570885706750.asia-northeast1.run.app",
+      "*.firebaseapp.com",
+      "*.googleapis.com"
+    ]
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0B1021"
+  }
+}

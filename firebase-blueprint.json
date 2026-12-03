@@ -1,0 +1,651 @@
+{
+  "entities": {
+    "UserNode": {
+      "title": "UserNode",
+      "description": "Non-PII member profile and 3-level referral lineage node.",
+      "type": "object",
+      "properties": {
+        "ownerAuthUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 20,
+          "pattern": "^[0-9]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "personalInviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[0-9]+$"
+        },
+        "invitedBy": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "l1InviterUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "l2InviterUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "l3InviterUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "isBanned": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerAuthUid",
+        "uid",
+        "displayName",
+        "personalInviteCode",
+        "invitedBy",
+        "l1InviterUid",
+        "l2InviterUid",
+        "l3InviterUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII and wallet balance document accessible only to the owning member or admin.",
+      "type": "object",
+      "properties": {
+        "ownerAuthUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "balance": {
+          "type": "number"
+        },
+        "needToBet": {
+          "type": "number"
+        },
+        "lastGiftCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "lastDepositOrder": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "lastWithdrawOrder": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "lastWingoBet": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerAuthUid",
+        "email",
+        "phone",
+        "balance",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InviteCodeIndex": {
+      "title": "InviteCodeIndex",
+      "description": "Immutable mapping from 6-digit personal invite code to inviter lineage.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[0-9]+$"
+        },
+        "ownerAuthUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "l1InviterUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "l2InviterUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "ownerAuthUid",
+        "l1InviterUid",
+        "l2InviterUid",
+        "createdAt"
+      ]
+    },
+    "DepositOrder": {
+      "title": "DepositOrder",
+      "description": "Nagad or bKash recharge order created by an authenticated member.",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "method": {
+          "type": "string",
+          "enum": ["Nagad", "bKash"]
+        },
+        "channel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "amount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Submitted", "Complete", "Failed"]
+        },
+        "trxId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "l1InviterUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "l2InviterUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "l3InviterUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderNumber",
+        "userId",
+        "method",
+        "channel",
+        "amount",
+        "status",
+        "trxId",
+        "l1InviterUid",
+        "l2InviterUid",
+        "l3InviterUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GiftCode": {
+      "title": "GiftCode",
+      "description": "Admin-created promotional cash or top-up coupon gift code.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["cash", "coupon"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "minSpend": {
+          "type": "number"
+        },
+        "maxClaims": {
+          "type": "number"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "type",
+        "amount",
+        "minSpend",
+        "maxClaims",
+        "isActive",
+        "expiresAt",
+        "createdAt"
+      ]
+    },
+    "GiftRedemption": {
+      "title": "GiftRedemption",
+      "description": "Per-user single-claim gift redemption receipt.",
+      "type": "object",
+      "properties": {
+        "ownerAuthUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["cash", "coupon"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "minSpend": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Received", "Coupon Saved"]
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerAuthUid",
+        "code",
+        "type",
+        "amount",
+        "minSpend",
+        "status",
+        "claimedAt"
+      ]
+    },
+    "PayoutAccount": {
+      "title": "PayoutAccount",
+      "description": "Saved member payout account (max 2 slots: '1' and '2').",
+      "type": "object",
+      "properties": {
+        "slotId": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "ownerAuthUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["e-wallet", "usdt"]
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["BKASH", "NAGAD", "USDT-TRC20"]
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "accountNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64
+        },
+        "maskedAccount": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "slotId",
+        "ownerAuthUid",
+        "category",
+        "channel",
+        "fullName",
+        "accountNumber",
+        "maskedAccount",
+        "createdAt"
+      ]
+    },
+    "WithdrawalOrder": {
+      "title": "WithdrawalOrder",
+      "description": "Member withdrawal request (minimum 500, maximum 25000, requires zero remaining turnover).",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "enum": ["1", "2"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["e-wallet", "usdt"]
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["BKASH", "NAGAD", "USDT-TRC20"]
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "maskedAccount": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "amount": {
+          "type": "number"
+        },
+        "receivedAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Processing", "Complete", "Failed"]
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderNumber",
+        "userId",
+        "accountId",
+        "category",
+        "channel",
+        "fullName",
+        "maskedAccount",
+        "amount",
+        "receivedAmount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WingoBet": {
+      "title": "WingoBet",
+      "description": "Synchronized Win Go prediction bet placed by an authenticated member.",
+      "type": "object",
+      "properties": {
+        "betId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerAuthUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["30s", "1m", "3m", "5m"]
+        },
+        "periodNumber": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 32,
+          "pattern": "^[0-9]+$"
+        },
+        "betType": {
+          "type": "string",
+          "enum": ["color", "number", "size"]
+        },
+        "betValue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "amount": {
+          "type": "number"
+        },
+        "contractAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Won", "Lost"]
+        },
+        "resultNumber": {
+          "type": "number"
+        },
+        "payout": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "settledAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "betId",
+        "ownerAuthUid",
+        "mode",
+        "periodNumber",
+        "betType",
+        "betValue",
+        "amount",
+        "contractAmount",
+        "status",
+        "resultNumber",
+        "payout",
+        "createdAt"
+      ]
+    },
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Live Admin-controlled platform settings (wallets, limits, Win Go rate, bonuses, announcements, maintenance).",
+      "type": "object",
+      "properties": {
+        "nagadNumber": { "type": "string", "minLength": 5, "maxLength": 24 },
+        "bkashNumber": { "type": "string", "minLength": 5, "maxLength": 24 },
+        "nagadEnabled": { "type": "boolean" },
+        "bkashEnabled": { "type": "boolean" },
+        "nagadMinDeposit": { "type": "number" },
+        "nagadMaxDeposit": { "type": "number" },
+        "bkashMinDeposit": { "type": "number" },
+        "bkashMaxDeposit": { "type": "number" },
+        "minWithdraw": { "type": "number" },
+        "maxWithdraw": { "type": "number" },
+        "dailyWithdrawLimit": { "type": "number" },
+        "withdrawEnabled": { "type": "boolean" },
+        "wingoEnabled": { "type": "boolean" },
+        "wingoWinRate": { "type": "number" },
+        "wingoMinBet": { "type": "number" },
+        "wingoMaxBet": { "type": "number" },
+        "signupBonus": { "type": "number" },
+        "announcementText": { "type": "string", "maxLength": 500 },
+        "telegramUrl": { "type": "string", "maxLength": 300 },
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "nagadNumber",
+        "bkashNumber",
+        "nagadEnabled",
+        "bkashEnabled",
+        "nagadMinDeposit",
+        "nagadMaxDeposit",
+        "bkashMinDeposit",
+        "bkashMaxDeposit",
+        "minWithdraw",
+        "maxWithdraw",
+        "dailyWithdrawLimit",
+        "withdrawEnabled",
+        "wingoEnabled",
+        "wingoWinRate",
+        "wingoMinBet",
+        "wingoMaxBet",
+        "signupBonus",
+        "announcementText",
+        "telegramUrl",
+        "maintenanceMode",
+        "maintenanceMessage",
+        "updatedAt"
+      ]
+    },
+    "WingoOverride": {
+      "title": "WingoOverride",
+      "description": "Admin-scheduled Win Go round result override, readable only after revealAfter timestamp.",
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["30s", "1m", "3m", "5m"] },
+        "periodNumber": { "type": "string", "minLength": 10, "maxLength": 32, "pattern": "^[0-9]+$" },
+        "number": { "type": "number" },
+        "revealAfter": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mode", "periodNumber", "number", "revealAfter", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/SiteConfig" },
+      "description": "Live platform configuration controlled by the Admin Panel (/appConfig/site)."
+    },
+    "/wingoOverrides/{overrideId}": {
+      "schema": { "$ref": "#/entities/WingoOverride" },
+      "description": "Admin Win Go period outcome overrides protected until revealAfter."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserNode" },
+      "description": "Member non-PII profile and 3-level referral tree node."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only PII, wallet balance, and turnover requirement document."
+    },
+    "/users/{userId}/giftRedemptions/{code}": {
+      "schema": { "$ref": "#/entities/GiftRedemption" },
+      "description": "Per-user claimed gift history enforcing one claim per code."
+    },
+    "/users/{userId}/payoutAccounts/{slotId}": {
+      "schema": { "$ref": "#/entities/PayoutAccount" },
+      "description": "Saved member withdrawal accounts (strictly capped at 2 slots)."
+    },
+    "/users/{userId}/wingoBets/{betId}": {
+      "schema": { "$ref": "#/entities/WingoBet" },
+      "description": "Per-user Win Go bets and settled outcomes."
+    },
+    "/inviteCodes/{code}": {
+      "schema": { "$ref": "#/entities/InviteCodeIndex" },
+      "description": "Immutable invite code lookup index."
+    },
+    "/deposits/{orderNumber}": {
+      "schema": { "$ref": "#/entities/DepositOrder" },
+      "description": "Nagad and bKash member deposit orders."
+    },
+    "/withdrawals/{orderNumber}": {
+      "schema": { "$ref": "#/entities/WithdrawalOrder" },
+      "description": "Member withdrawal orders requiring zero remaining turnover and min 500 amount."
+    },
+    "/giftCodes/{code}": {
+      "schema": { "$ref": "#/entities/GiftCode" },
+      "description": "Admin-managed gift codes for cash or coupon redemption."
+    }
+  }
+}

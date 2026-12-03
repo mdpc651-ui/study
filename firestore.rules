@@ -1,0 +1,939 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isApproxEqual(a, b) {
+      return (a - b) <= 0.01 && (b - a) <= 0.01;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'mdpc651@gmail.com'
+      );
+    }
+
+    // Validation Blueprints
+    function isValidUserNode(data, userId) {
+      return data.keys().hasAll([
+        'ownerAuthUid',
+        'uid',
+        'displayName',
+        'personalInviteCode',
+        'invitedBy',
+        'l1InviterUid',
+        'l2InviterUid',
+        'l3InviterUid',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerAuthUid',
+        'uid',
+        'displayName',
+        'personalInviteCode',
+        'invitedBy',
+        'l1InviterUid',
+        'l2InviterUid',
+        'l3InviterUid',
+        'isBanned',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerAuthUid == userId &&
+      isValidId(data.ownerAuthUid) &&
+      data.uid is string && data.uid.size() >= 6 && data.uid.size() <= 20 && data.uid.matches('^[0-9]+$') &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64 &&
+      data.personalInviteCode is string && data.personalInviteCode.size() >= 6 && data.personalInviteCode.size() <= 12 && data.personalInviteCode.matches('^[0-9]+$') &&
+      data.invitedBy is string && data.invitedBy.size() <= 32 &&
+      data.l1InviterUid is string && data.l1InviterUid.size() <= 128 &&
+      data.l2InviterUid is string && data.l2InviterUid.size() <= 128 &&
+      data.l3InviterUid is string && data.l3InviterUid.size() <= 128 &&
+      (!('isBanned' in data) || data.isBanned is bool) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll([
+        'ownerAuthUid',
+        'email',
+        'phone',
+        'balance',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerAuthUid',
+        'email',
+        'phone',
+        'balance',
+        'needToBet',
+        'lastGiftCode',
+        'lastDepositOrder',
+        'lastWithdrawOrder',
+        'lastWingoBet',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerAuthUid == userId &&
+      isValidId(data.ownerAuthUid) &&
+      data.email is string && data.email.size() <= 160 &&
+      data.phone is string && data.phone.size() <= 24 &&
+      data.balance is number && data.balance >= 0 && data.balance <= 100000000 &&
+      (!('needToBet' in data) || (data.needToBet is number && data.needToBet >= 0 && data.needToBet <= 100000000)) &&
+      (!('lastGiftCode' in data) || (data.lastGiftCode is string && data.lastGiftCode.size() <= 32)) &&
+      (!('lastDepositOrder' in data) || (data.lastDepositOrder is string && data.lastDepositOrder.size() <= 48)) &&
+      (!('lastWithdrawOrder' in data) || (data.lastWithdrawOrder is string && data.lastWithdrawOrder.size() <= 48)) &&
+      (!('lastWingoBet' in data) || (isValidId(data.lastWingoBet) && data.lastWingoBet.size() <= 48)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidInviteCodeIndex(data, code) {
+      return data.keys().hasAll([
+        'code',
+        'ownerAuthUid',
+        'l1InviterUid',
+        'l2InviterUid',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'code',
+        'ownerAuthUid',
+        'l1InviterUid',
+        'l2InviterUid',
+        'createdAt'
+      ]) &&
+      data.code == code &&
+      data.code is string && data.code.size() >= 6 && data.code.size() <= 12 && data.code.matches('^[0-9]+$') &&
+      data.ownerAuthUid == request.auth.uid &&
+      isValidId(data.ownerAuthUid) &&
+      data.l1InviterUid is string && data.l1InviterUid.size() <= 128 &&
+      data.l2InviterUid is string && data.l2InviterUid.size() <= 128 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidDepositOrder(data, orderNumber) {
+      return data.keys().hasAll([
+        'orderNumber',
+        'userId',
+        'method',
+        'channel',
+        'amount',
+        'status',
+        'trxId',
+        'l1InviterUid',
+        'l2InviterUid',
+        'l3InviterUid',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderNumber',
+        'userId',
+        'method',
+        'channel',
+        'amount',
+        'status',
+        'trxId',
+        'l1InviterUid',
+        'l2InviterUid',
+        'l3InviterUid',
+        'adminNote',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.orderNumber == orderNumber &&
+      isValidId(data.orderNumber) &&
+      data.orderNumber.size() >= 8 && data.orderNumber.size() <= 48 &&
+      isValidId(data.userId) &&
+      data.method in ['Nagad', 'bKash'] &&
+      data.channel is string && data.channel.size() >= 2 && data.channel.size() <= 64 &&
+      data.amount is number && data.amount >= 10 && data.amount <= 100000 &&
+      data.status in ['Pending', 'Submitted', 'Complete', 'Failed'] &&
+      data.trxId is string && data.trxId.size() <= 64 &&
+      data.l1InviterUid is string && data.l1InviterUid.size() <= 128 &&
+      data.l2InviterUid is string && data.l2InviterUid.size() <= 128 &&
+      data.l3InviterUid is string && data.l3InviterUid.size() <= 128 &&
+      (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidGiftCode(data, code) {
+      return data.keys().hasAll([
+        'code',
+        'type',
+        'amount',
+        'minSpend',
+        'maxClaims',
+        'isActive',
+        'expiresAt',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'code',
+        'type',
+        'amount',
+        'minSpend',
+        'maxClaims',
+        'isActive',
+        'expiresAt',
+        'createdAt'
+      ]) &&
+      data.code == code &&
+      isValidId(data.code) &&
+      data.code.size() >= 4 && data.code.size() <= 32 &&
+      data.type in ['cash', 'coupon'] &&
+      data.amount is number && data.amount >= 1 && data.amount <= 100000 &&
+      data.minSpend is number && data.minSpend >= 0 && data.minSpend <= 1000000 &&
+      data.maxClaims is number && data.maxClaims >= 1 && data.maxClaims <= 1000000 &&
+      data.isActive is bool &&
+      data.expiresAt is timestamp &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidGiftRedemption(data, userId, code) {
+      return data.keys().hasAll([
+        'ownerAuthUid',
+        'code',
+        'type',
+        'amount',
+        'minSpend',
+        'status',
+        'claimedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerAuthUid',
+        'code',
+        'type',
+        'amount',
+        'minSpend',
+        'status',
+        'claimedAt'
+      ]) &&
+      data.ownerAuthUid == userId &&
+      isValidId(data.ownerAuthUid) &&
+      data.code == code &&
+      isValidId(data.code) &&
+      data.code.size() >= 4 && data.code.size() <= 32 &&
+      data.type in ['cash', 'coupon'] &&
+      data.amount is number && data.amount >= 1 && data.amount <= 100000 &&
+      data.minSpend is number && data.minSpend >= 0 && data.minSpend <= 1000000 &&
+      data.status in ['Received', 'Coupon Saved'] &&
+      data.claimedAt is timestamp;
+    }
+
+    function isValidPayoutAccount(data, userId, slotId) {
+      return data.keys().hasAll([
+        'slotId',
+        'ownerAuthUid',
+        'category',
+        'channel',
+        'fullName',
+        'accountNumber',
+        'maskedAccount',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'slotId',
+        'ownerAuthUid',
+        'category',
+        'channel',
+        'fullName',
+        'accountNumber',
+        'maskedAccount',
+        'createdAt'
+      ]) &&
+      data.slotId == slotId &&
+      data.slotId in ['1', '2'] &&
+      data.ownerAuthUid == userId &&
+      isValidId(data.ownerAuthUid) &&
+      data.category in ['e-wallet', 'usdt'] &&
+      data.channel in ['BKASH', 'NAGAD', 'USDT-TRC20'] &&
+      data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+      data.accountNumber is string && data.accountNumber.size() >= 6 && data.accountNumber.size() <= 64 &&
+      data.maskedAccount is string && data.maskedAccount.size() >= 4 && data.maskedAccount.size() <= 64 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidWithdrawalOrder(data, orderNumber) {
+      return data.keys().hasAll([
+        'orderNumber',
+        'userId',
+        'accountId',
+        'category',
+        'channel',
+        'fullName',
+        'maskedAccount',
+        'amount',
+        'receivedAmount',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderNumber',
+        'userId',
+        'accountId',
+        'category',
+        'channel',
+        'fullName',
+        'maskedAccount',
+        'amount',
+        'receivedAmount',
+        'status',
+        'adminNote',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.orderNumber == orderNumber &&
+      isValidId(data.orderNumber) &&
+      data.orderNumber.size() >= 8 && data.orderNumber.size() <= 48 &&
+      isValidId(data.userId) &&
+      data.accountId in ['1', '2'] &&
+      data.category in ['e-wallet', 'usdt'] &&
+      data.channel in ['BKASH', 'NAGAD', 'USDT-TRC20'] &&
+      data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+      data.maskedAccount is string && data.maskedAccount.size() >= 4 && data.maskedAccount.size() <= 64 &&
+      data.amount is number && data.amount >= 50 && data.amount <= 100000 &&
+      data.receivedAmount is number && data.receivedAmount == data.amount &&
+      data.status in ['Processing', 'Complete', 'Failed'] &&
+      (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidWingoBet(data, userId, betId) {
+      return data.keys().hasAll([
+        'betId',
+        'ownerAuthUid',
+        'mode',
+        'periodNumber',
+        'betType',
+        'betValue',
+        'amount',
+        'contractAmount',
+        'status',
+        'resultNumber',
+        'payout',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'betId',
+        'ownerAuthUid',
+        'mode',
+        'periodNumber',
+        'betType',
+        'betValue',
+        'amount',
+        'contractAmount',
+        'status',
+        'resultNumber',
+        'payout',
+        'createdAt',
+        'settledAt'
+      ]) &&
+      data.betId == betId &&
+      isValidId(data.betId) &&
+      data.betId.size() >= 8 && data.betId.size() <= 48 &&
+      data.ownerAuthUid == userId &&
+      isValidId(data.ownerAuthUid) &&
+      data.mode in ['30s', '1m', '3m', '5m'] &&
+      data.periodNumber is string && data.periodNumber.size() >= 10 && data.periodNumber.size() <= 32 && data.periodNumber.matches('^[0-9]+$') &&
+      data.betType in ['color', 'number', 'size'] &&
+      data.betValue is string && data.betValue.size() >= 1 && data.betValue.size() <= 16 &&
+      data.amount is number && data.amount >= 1 && data.amount <= 500000 &&
+      data.contractAmount is number && data.contractAmount > 0 && data.contractAmount <= data.amount &&
+      data.status in ['Pending', 'Won', 'Lost'] &&
+      data.resultNumber is number && data.resultNumber >= -1 && data.resultNumber <= 9 &&
+      data.payout is number && data.payout >= 0 && data.payout <= data.amount * 9 &&
+      data.createdAt is timestamp &&
+      (!('settledAt' in data) || data.settledAt is timestamp);
+    }
+
+    function isValidSiteConfig(data) {
+      return data.keys().hasAll([
+        'nagadNumber',
+        'bkashNumber',
+        'nagadEnabled',
+        'bkashEnabled',
+        'nagadMinDeposit',
+        'nagadMaxDeposit',
+        'bkashMinDeposit',
+        'bkashMaxDeposit',
+        'minWithdraw',
+        'maxWithdraw',
+        'dailyWithdrawLimit',
+        'withdrawEnabled',
+        'wingoEnabled',
+        'wingoWinRate',
+        'wingoMinBet',
+        'wingoMaxBet',
+        'signupBonus',
+        'announcementText',
+        'telegramUrl',
+        'maintenanceMode',
+        'maintenanceMessage',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'nagadNumber',
+        'bkashNumber',
+        'nagadEnabled',
+        'bkashEnabled',
+        'nagadMinDeposit',
+        'nagadMaxDeposit',
+        'bkashMinDeposit',
+        'bkashMaxDeposit',
+        'minWithdraw',
+        'maxWithdraw',
+        'dailyWithdrawLimit',
+        'withdrawEnabled',
+        'wingoEnabled',
+        'wingoWinRate',
+        'wingoMinBet',
+        'wingoMaxBet',
+        'signupBonus',
+        'announcementText',
+        'telegramUrl',
+        'maintenanceMode',
+        'maintenanceMessage',
+        'updatedAt'
+      ]) &&
+      data.nagadNumber is string && data.nagadNumber.size() >= 5 && data.nagadNumber.size() <= 24 &&
+      data.bkashNumber is string && data.bkashNumber.size() >= 5 && data.bkashNumber.size() <= 24 &&
+      data.nagadEnabled is bool &&
+      data.bkashEnabled is bool &&
+      data.nagadMinDeposit is number && data.nagadMinDeposit >= 10 && data.nagadMinDeposit <= 50000 &&
+      data.nagadMaxDeposit is number && data.nagadMaxDeposit >= data.nagadMinDeposit && data.nagadMaxDeposit <= 100000 &&
+      data.bkashMinDeposit is number && data.bkashMinDeposit >= 10 && data.bkashMinDeposit <= 50000 &&
+      data.bkashMaxDeposit is number && data.bkashMaxDeposit >= data.bkashMinDeposit && data.bkashMaxDeposit <= 100000 &&
+      data.minWithdraw is number && data.minWithdraw >= 50 && data.minWithdraw <= 25000 &&
+      data.maxWithdraw is number && data.maxWithdraw >= data.minWithdraw && data.maxWithdraw <= 100000 &&
+      data.dailyWithdrawLimit is number && data.dailyWithdrawLimit >= 1 && data.dailyWithdrawLimit <= 50 &&
+      data.withdrawEnabled is bool &&
+      data.wingoEnabled is bool &&
+      data.wingoWinRate is number && data.wingoWinRate >= 0 && data.wingoWinRate <= 100 &&
+      data.wingoMinBet is number && data.wingoMinBet >= 1 && data.wingoMinBet <= 10000 &&
+      data.wingoMaxBet is number && data.wingoMaxBet >= data.wingoMinBet && data.wingoMaxBet <= 500000 &&
+      data.signupBonus is number && data.signupBonus >= 0 && data.signupBonus <= 10000 &&
+      data.announcementText is string && data.announcementText.size() >= 1 && data.announcementText.size() <= 500 &&
+      data.telegramUrl is string && data.telegramUrl.size() <= 300 &&
+      data.maintenanceMode is bool &&
+      data.maintenanceMessage is string && data.maintenanceMessage.size() >= 1 && data.maintenanceMessage.size() <= 500 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidWingoOverride(data, overrideId) {
+      return data.keys().hasAll([
+        'mode',
+        'periodNumber',
+        'number',
+        'revealAfter',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'mode',
+        'periodNumber',
+        'number',
+        'revealAfter',
+        'updatedAt'
+      ]) &&
+      data.mode in ['30s', '1m', '3m', '5m'] &&
+      data.periodNumber is string && data.periodNumber.size() >= 10 && data.periodNumber.size() <= 32 && data.periodNumber.matches('^[0-9]+$') &&
+      overrideId == (data.mode + '_' + data.periodNumber) &&
+      data.number is number && data.number >= 0 && data.number <= 9 && (data.number % 1) == 0 &&
+      data.revealAfter is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Connection check document (startup verification only)
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // Live platform config (/appConfig/site) managed by Admin Panel
+    match /appConfig/{docId} {
+      allow get: if isValidId(docId) && docId == 'site';
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        isValidId(docId) &&
+        docId == 'site' &&
+        isValidSiteConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Admin Win Go round overrides (revealed strictly after revealAfter timestamp)
+    match /wingoOverrides/{overrideId} {
+      allow get: if isValidId(overrideId) && (isAdmin() || request.time >= existing().revealAfter);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        isValidId(overrideId) &&
+        isValidWingoOverride(incoming(), overrideId) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(overrideId);
+    }
+
+    // Admin registry (read-only self check)
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+
+    // Non-PII Member Node & Referral Lineage
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        isOwner(userId) ||
+        existing().l1InviterUid == request.auth.uid ||
+        existing().l2InviterUid == request.auth.uid ||
+        existing().l3InviterUid == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.ownerAuthUid == request.auth.uid ||
+        resource.data.l1InviterUid == request.auth.uid ||
+        resource.data.l2InviterUid == request.auth.uid ||
+        resource.data.l3InviterUid == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserNode(incoming(), userId) &&
+        (!('isBanned' in incoming()) || incoming().isBanned == false) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserNode(incoming(), userId) &&
+        incoming().ownerAuthUid == existing().ownerAuthUid &&
+        incoming().uid == existing().uid &&
+        incoming().personalInviteCode == existing().personalInviteCode &&
+        incoming().invitedBy == existing().invitedBy &&
+        incoming().l1InviterUid == existing().l1InviterUid &&
+        incoming().l2InviterUid == existing().l2InviterUid &&
+        incoming().l3InviterUid == existing().l3InviterUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      // Isolated PII, Wallet Balance & Turnover (Master Gate checks parent /users/{userId})
+      match /private/{docId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          docId == 'info' &&
+          isOwner(userId) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          (
+            (!exists(/databases/$(database)/documents/appConfig/site) && incoming().balance == 48) ||
+            (exists(/databases/$(database)/documents/appConfig/site) && incoming().balance == get(/databases/$(database)/documents/appConfig/site).data.signupBonus)
+          ) &&
+          (!('needToBet' in incoming()) || incoming().needToBet == 0) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isSignedIn() &&
+          isValidId(userId) &&
+          docId == 'info' &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().ownerAuthUid == existing().ownerAuthUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt'])
+            ) ||
+            (
+              // Atomic Cash Gift Claim (Pillar 7)
+              isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastGiftCode', 'updatedAt']) &&
+              'lastGiftCode' in incoming() &&
+              isValidId(incoming().lastGiftCode) &&
+              !exists(/databases/$(database)/documents/users/$(userId)/giftRedemptions/$(incoming().lastGiftCode)) &&
+              existsAfter(/databases/$(database)/documents/users/$(userId)/giftRedemptions/$(incoming().lastGiftCode)) &&
+              exists(/databases/$(database)/documents/giftCodes/$(incoming().lastGiftCode)) &&
+              get(/databases/$(database)/documents/giftCodes/$(incoming().lastGiftCode)).data.isActive == true &&
+              get(/databases/$(database)/documents/giftCodes/$(incoming().lastGiftCode)).data.type == 'cash' &&
+              get(/databases/$(database)/documents/giftCodes/$(incoming().lastGiftCode)).data.expiresAt > request.time &&
+              isApproxEqual(incoming().balance, existing().balance + get(/databases/$(database)/documents/giftCodes/$(incoming().lastGiftCode)).data.amount) &&
+              getAfter(/databases/$(database)/documents/users/$(userId)/giftRedemptions/$(incoming().lastGiftCode)).data.amount == get(/databases/$(database)/documents/giftCodes/$(incoming().lastGiftCode)).data.amount
+            ) ||
+            (
+              // Atomic Deposit Turnover Addition (Pillar 7)
+              isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['needToBet', 'lastDepositOrder', 'updatedAt']) &&
+              'lastDepositOrder' in incoming() &&
+              'needToBet' in incoming() &&
+              isValidId(incoming().lastDepositOrder) &&
+              exists(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)) &&
+              get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.userId == userId &&
+              get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.status == 'Pending' &&
+              getAfter(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.status == 'Submitted' &&
+              (
+                (!('needToBet' in existing()) && isApproxEqual(incoming().needToBet, get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.amount)) ||
+                (('needToBet' in existing()) && isApproxEqual(incoming().needToBet, existing().needToBet + get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.amount))
+              )
+            ) ||
+            (
+              // Atomic Withdrawal Balance Deduction (Pillar 7)
+              isOwner(userId) &&
+              (!('needToBet' in existing()) || existing().needToBet == 0) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastWithdrawOrder', 'updatedAt']) &&
+              'lastWithdrawOrder' in incoming() &&
+              isValidId(incoming().lastWithdrawOrder) &&
+              !exists(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawOrder)) &&
+              existsAfter(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawOrder)) &&
+              getAfter(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawOrder)).data.userId == userId &&
+              getAfter(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawOrder)).data.amount >= 50 &&
+              getAfter(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawOrder)).data.amount <= 100000 &&
+              isApproxEqual(incoming().balance, existing().balance - getAfter(/databases/$(database)/documents/withdrawals/$(incoming().lastWithdrawOrder)).data.amount)
+            ) ||
+            (
+              // Atomic Win Go Bet Placement Deduction & Turnover Reduction (Pillar 7)
+              isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'needToBet', 'lastWingoBet', 'updatedAt']) &&
+              'lastWingoBet' in incoming() &&
+              'needToBet' in incoming() &&
+              isValidId(incoming().lastWingoBet) &&
+              !exists(/databases/$(database)/documents/users/$(userId)/wingoBets/$(incoming().lastWingoBet)) &&
+              existsAfter(/databases/$(database)/documents/users/$(userId)/wingoBets/$(incoming().lastWingoBet)) &&
+              getAfter(/databases/$(database)/documents/users/$(userId)/wingoBets/$(incoming().lastWingoBet)).data.status == 'Pending' &&
+              isApproxEqual(incoming().balance, existing().balance - getAfter(/databases/$(database)/documents/users/$(userId)/wingoBets/$(incoming().lastWingoBet)).data.amount) &&
+              (
+                (!('needToBet' in existing()) && incoming().needToBet == 0) ||
+                (
+                  ('needToBet' in existing()) && (
+                    (existing().needToBet >= getAfter(/databases/$(database)/documents/users/$(userId)/wingoBets/$(incoming().lastWingoBet)).data.amount &&
+                      isApproxEqual(incoming().needToBet, existing().needToBet - getAfter(/databases/$(database)/documents/users/$(userId)/wingoBets/$(incoming().lastWingoBet)).data.amount)) ||
+                    (existing().needToBet < getAfter(/databases/$(database)/documents/users/$(userId)/wingoBets/$(incoming().lastWingoBet)).data.amount &&
+                      incoming().needToBet == 0)
+                  )
+                )
+              )
+            ) ||
+            (
+              // Atomic Win Go Winning Settlement Payout (Pillar 7)
+              isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastWingoBet', 'updatedAt']) &&
+              'lastWingoBet' in incoming() &&
+              isValidId(incoming().lastWingoBet) &&
+              exists(/databases/$(database)/documents/users/$(userId)/wingoBets/$(incoming().lastWingoBet)) &&
+              get(/databases/$(database)/documents/users/$(userId)/wingoBets/$(incoming().lastWingoBet)).data.status == 'Pending' &&
+              getAfter(/databases/$(database)/documents/users/$(userId)/wingoBets/$(incoming().lastWingoBet)).data.status == 'Won' &&
+              isApproxEqual(incoming().balance, existing().balance + getAfter(/databases/$(database)/documents/users/$(userId)/wingoBets/$(incoming().lastWingoBet)).data.payout)
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // Per-user Gift Redemption History (Master Gate + 1 claim per code)
+      match /giftRedemptions/{code} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(code) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (resource.data.ownerAuthUid == request.auth.uid || isAdmin());
+
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(code) &&
+          isOwner(userId) &&
+          isValidGiftRedemption(incoming(), userId, code) &&
+          incoming().claimedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          exists(/databases/$(database)/documents/giftCodes/$(code)) &&
+          get(/databases/$(database)/documents/giftCodes/$(code)).data.isActive == true &&
+          get(/databases/$(database)/documents/giftCodes/$(code)).data.expiresAt > request.time &&
+          incoming().type == get(/databases/$(database)/documents/giftCodes/$(code)).data.type &&
+          incoming().amount == get(/databases/$(database)/documents/giftCodes/$(code)).data.amount &&
+          incoming().minSpend == get(/databases/$(database)/documents/giftCodes/$(code)).data.minSpend &&
+          ((incoming().type == 'cash' && incoming().status == 'Received') || (incoming().type == 'coupon' && incoming().status == 'Coupon Saved'));
+
+        allow update, delete: if false;
+      }
+
+      // Saved Payout Accounts (Master Gate + strictly max 2 slots: '1' and '2')
+      match /payoutAccounts/{slotId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(slotId) && slotId in ['1', '2'] && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (resource.data.ownerAuthUid == request.auth.uid || isAdmin());
+
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(slotId) &&
+          slotId in ['1', '2'] &&
+          isOwner(userId) &&
+          isValidPayoutAccount(incoming(), userId, slotId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          (
+            slotId == '1' ||
+            (
+              exists(/databases/$(database)/documents/users/$(userId)/payoutAccounts/1) &&
+              (
+                incoming().category != 'e-wallet' ||
+                get(/databases/$(database)/documents/users/$(userId)/payoutAccounts/1).data.category != 'e-wallet' ||
+                incoming().fullName == get(/databases/$(database)/documents/users/$(userId)/payoutAccounts/1).data.fullName
+              )
+            )
+          );
+
+        allow update, delete: if false;
+      }
+
+      // Per-user Win Go Prediction Bets (Master Gate + Atomic Balance Sync)
+      match /wingoBets/{betId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(betId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (resource.data.ownerAuthUid == request.auth.uid || isAdmin());
+
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(betId) &&
+          isOwner(userId) &&
+          isValidWingoBet(incoming(), userId, betId) &&
+          betId == (incoming().mode + '_' + incoming().periodNumber) &&
+          incoming().status == 'Pending' &&
+          incoming().resultNumber == -1 &&
+          incoming().payout == 0 &&
+          !('settledAt' in incoming()) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          (!('isBanned' in get(/databases/$(database)/documents/users/$(userId)).data) || get(/databases/$(database)/documents/users/$(userId)).data.isBanned == false) &&
+          (
+            (!exists(/databases/$(database)/documents/appConfig/site) && incoming().amount >= 4 && incoming().amount <= 100000) ||
+            (exists(/databases/$(database)/documents/appConfig/site) &&
+             get(/databases/$(database)/documents/appConfig/site).data.wingoEnabled == true &&
+             incoming().amount >= get(/databases/$(database)/documents/appConfig/site).data.wingoMinBet &&
+             incoming().amount <= get(/databases/$(database)/documents/appConfig/site).data.wingoMaxBet)
+          ) &&
+          existsAfter(/databases/$(database)/documents/users/$(userId)/private/info) &&
+          getAfter(/databases/$(database)/documents/users/$(userId)/private/info).data.lastWingoBet == betId;
+
+        allow update: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(betId) &&
+          isOwner(userId) &&
+          isValidWingoBet(incoming(), userId, betId) &&
+          existing().status == 'Pending' &&
+          incoming().status in ['Won', 'Lost'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resultNumber', 'payout', 'settledAt']) &&
+          incoming().resultNumber >= 0 && incoming().resultNumber <= 9 &&
+          'settledAt' in incoming() &&
+          incoming().settledAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          (
+            (incoming().status == 'Lost' && incoming().payout == 0) ||
+            (
+              incoming().status == 'Won' &&
+              incoming().payout > 0 &&
+              incoming().payout <= existing().amount * 9 &&
+              existsAfter(/databases/$(database)/documents/users/$(userId)/private/info) &&
+              getAfter(/databases/$(database)/documents/users/$(userId)/private/info).data.lastWingoBet == betId
+            )
+          );
+
+        allow delete: if false;
+      }
+    }
+
+    // Immutable Invite Code Lookup
+    match /inviteCodes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        isValidId(code) &&
+        isValidInviteCodeIndex(incoming(), code) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update, delete: if false;
+    }
+
+    // Nagad & bKash Deposit Orders (Receipt submission atomically adds turnover)
+    match /deposits/{orderNumber} {
+      allow get: if isSignedIn() && isValidId(orderNumber) && (
+        existing().userId == request.auth.uid ||
+        existing().l1InviterUid == request.auth.uid ||
+        existing().l2InviterUid == request.auth.uid ||
+        existing().l3InviterUid == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.l1InviterUid == request.auth.uid ||
+        resource.data.l2InviterUid == request.auth.uid ||
+        resource.data.l3InviterUid == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(orderNumber) &&
+        isValidDepositOrder(incoming(), orderNumber) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'Pending' &&
+        incoming().trxId == '' &&
+        !('adminNote' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        (!('isBanned' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBanned == false) &&
+        (
+          (
+            !exists(/databases/$(database)/documents/appConfig/site) &&
+            ((incoming().method == 'Nagad' && incoming().amount >= 120 && incoming().amount <= 50000) ||
+             (incoming().method == 'bKash' && incoming().amount >= 500 && incoming().amount <= 50000))
+          ) ||
+          (
+            exists(/databases/$(database)/documents/appConfig/site) && (
+              (incoming().method == 'Nagad' &&
+               get(/databases/$(database)/documents/appConfig/site).data.nagadEnabled == true &&
+               incoming().amount >= get(/databases/$(database)/documents/appConfig/site).data.nagadMinDeposit &&
+               incoming().amount <= get(/databases/$(database)/documents/appConfig/site).data.nagadMaxDeposit) ||
+              (incoming().method == 'bKash' &&
+               get(/databases/$(database)/documents/appConfig/site).data.bkashEnabled == true &&
+               incoming().amount >= get(/databases/$(database)/documents/appConfig/site).data.bkashMinDeposit &&
+               incoming().amount <= get(/databases/$(database)/documents/appConfig/site).data.bkashMaxDeposit)
+            )
+          )
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(orderNumber) &&
+        isValidDepositOrder(incoming(), orderNumber) &&
+        incoming().orderNumber == existing().orderNumber &&
+        incoming().userId == existing().userId &&
+        incoming().method == existing().method &&
+        incoming().channel == existing().channel &&
+        incoming().amount == existing().amount &&
+        incoming().l1InviterUid == existing().l1InviterUid &&
+        incoming().l2InviterUid == existing().l2InviterUid &&
+        incoming().l3InviterUid == existing().l3InviterUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().userId == request.auth.uid &&
+            existing().status == 'Pending' &&
+            incoming().status == 'Submitted' &&
+            incoming().trxId.size() >= 4 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['trxId', 'status', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/private/info) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/private/info).data.lastDepositOrder == orderNumber
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Member Withdrawal Orders (Min 500, Zero Turnover Required, Atomic Balance Deduction)
+    match /withdrawals/{orderNumber} {
+      allow get: if isSignedIn() && isValidId(orderNumber) && (
+        existing().userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(orderNumber) &&
+        isValidWithdrawalOrder(incoming(), orderNumber) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'Processing' &&
+        !('adminNote' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        (!('isBanned' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBanned == false) &&
+        (
+          (!exists(/databases/$(database)/documents/appConfig/site) && incoming().amount >= 500 && incoming().amount <= 25000) ||
+          (exists(/databases/$(database)/documents/appConfig/site) &&
+           get(/databases/$(database)/documents/appConfig/site).data.withdrawEnabled == true &&
+           incoming().amount >= get(/databases/$(database)/documents/appConfig/site).data.minWithdraw &&
+           incoming().amount <= get(/databases/$(database)/documents/appConfig/site).data.maxWithdraw)
+        ) &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)/payoutAccounts/$(incoming().accountId)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)/payoutAccounts/$(incoming().accountId)).data.channel == incoming().channel &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)/private/info) &&
+        (!('needToBet' in get(/databases/$(database)/documents/users/$(request.auth.uid)/private/info).data) || get(/databases/$(database)/documents/users/$(request.auth.uid)/private/info).data.needToBet == 0) &&
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/private/info) &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/private/info).data.lastWithdrawOrder == orderNumber;
+
+      allow update: if isSignedIn() &&
+        isValidId(orderNumber) &&
+        isValidWithdrawalOrder(incoming(), orderNumber) &&
+        incoming().orderNumber == existing().orderNumber &&
+        incoming().userId == existing().userId &&
+        incoming().accountId == existing().accountId &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow delete: if false;
+    }
+
+    // Gift Codes (Admin-managed, single-code lookup by signed-in members)
+    match /giftCodes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(code) &&
+        isValidGiftCode(incoming(), code) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(code) &&
+        isValidGiftCode(incoming(), code) &&
+        incoming().code == existing().code &&
+        incoming().createdAt == existing().createdAt;
+
+      allow delete: if isAdmin() && isValidId(code);
+    }
+  }
+}

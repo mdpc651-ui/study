@@ -1,0 +1,8 @@
+{
+  "name": "Remix ZYRO BET",
+  "description": "ZYRO BET secure login, phone and email registration, and member account system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

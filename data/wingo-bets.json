@@ -1,0 +1,18 @@
+[
+  {
+    "betId": "WG1796213498206E624D3AC",
+    "userId": "e4d64481-4903-4d71-a8df-7d38b392f124",
+    "mode": "30s",
+    "periodNumber": "20261202100052183",
+    "slotGlobalIndex": 59873783,
+    "betType": "size",
+    "betValue": "Big",
+    "amount": 10,
+    "contractAmount": 9.8,
+    "status": "Won",
+    "resultNumber": 7,
+    "payout": 19.6,
+    "createdAt": "2026-12-02T12:11:38.207Z",
+    "settledAt": "2026-12-02T12:12:00.757Z"
+  }
+]
