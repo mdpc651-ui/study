@@ -10,6 +10,8 @@ import {
 let cachedConfig: SiteConfig = { ...DEFAULT_SITE_CONFIG };
 const listeners = new Set<(cfg: SiteConfig) => void>();
 let firestoreUnsub: (() => void) | null = null;
+let fallbackPollTimer: number | null = null;
+let hasFirestoreDoc = false;
 let serverLoadedOnce = false;
 
 function broadcastConfig(next: SiteConfig) {
@@ -24,7 +26,7 @@ async function fetchServerConfigFallback() {
     const res = await fetch('/api/site-config');
     if (!res.ok) return;
     const data = (await res.json()) as { config?: Partial<Record<keyof SiteConfig, unknown>> };
-    if (data.config) {
+    if (data.config && !hasFirestoreDoc) {
       broadcastConfig(normalizeSiteConfig(data.config));
     }
   } catch {
@@ -39,14 +41,19 @@ function ensureSiteConfigSubscription() {
         doc(db, 'appConfig', 'site'),
         (snap) => {
           if (snap.exists()) {
+            hasFirestoreDoc = true;
             const raw = snap.data() as Partial<Record<keyof SiteConfig, unknown>>;
             broadcastConfig(normalizeSiteConfig(raw));
-          } else if (!serverLoadedOnce) {
-            serverLoadedOnce = true;
-            void fetchServerConfigFallback();
+          } else {
+            hasFirestoreDoc = false;
+            if (!serverLoadedOnce) {
+              serverLoadedOnce = true;
+              void fetchServerConfigFallback();
+            }
           }
         },
         () => {
+          hasFirestoreDoc = false;
           if (!serverLoadedOnce) {
             serverLoadedOnce = true;
             void fetchServerConfigFallback();
@@ -60,12 +67,20 @@ function ensureSiteConfigSubscription() {
       }
     }
   }
+  if (fallbackPollTimer === null) {
+    fallbackPollTimer = window.setInterval(() => {
+      if (!hasFirestoreDoc && document.visibilityState !== 'hidden') {
+        void fetchServerConfigFallback();
+      }
+    }, 25000);
+  }
 }
 
 export async function getLiveSiteConfig(): Promise<SiteConfig> {
   try {
     const snap = await getDoc(doc(db, 'appConfig', 'site'));
     if (snap.exists()) {
+      hasFirestoreDoc = true;
       const normalized = normalizeSiteConfig(
         snap.data() as Partial<Record<keyof SiteConfig, unknown>>
       );
@@ -105,9 +120,15 @@ export function useSiteConfig(): SiteConfig {
 
     return () => {
       listeners.delete(setConfig);
-      if (listeners.size === 0 && firestoreUnsub) {
-        firestoreUnsub();
-        firestoreUnsub = null;
+      if (listeners.size === 0) {
+        if (firestoreUnsub) {
+          firestoreUnsub();
+          firestoreUnsub = null;
+        }
+        if (fallbackPollTimer !== null) {
+          window.clearInterval(fallbackPollTimer);
+          fallbackPollTimer = null;
+        }
       }
     };
   }, []);

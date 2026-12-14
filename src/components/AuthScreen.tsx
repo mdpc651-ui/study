@@ -17,6 +17,7 @@ import {
   FlagIcon,
 } from './BrandIcons';
 import { PrivacyModal, ForgotPasswordModal } from './Modals';
+import { PWAInstallButton } from './PWAInstallButton';
 import { auth, googleProvider } from '../firebase';
 import { ensureFirestoreUserProfile } from '../services/firestoreService';
 
@@ -217,36 +218,40 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           return;
         }
 
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            method: loginTab,
-            countryCode: loginCountryCode,
-            phone: loginPhone,
-            email: loginEmail,
-            password: loginPassword,
-            remember: rememberPass,
-          }),
-        });
-        const data = (await res.json()) as {
-          token?: string;
-          user?: UserProfile;
-          error?: string;
-        };
-        if (res.ok && data.token && data.user) {
-          saveRememberedIdentifier();
-          onAuthenticated(data.token, data.user);
-          return;
+        try {
+          const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              method: loginTab,
+              countryCode: loginCountryCode,
+              phone: loginPhone,
+              email: loginEmail,
+              password: loginPassword,
+              remember: rememberPass,
+            }),
+          });
+          const data = (await res.json()) as {
+            token?: string;
+            user?: UserProfile;
+            error?: string;
+          };
+          if (res.ok && data.token && data.user) {
+            saveRememberedIdentifier();
+            onAuthenticated(data.token, data.user);
+            return;
+          }
+          setErrorMsg(
+            code === 'auth/operation-not-allowed'
+              ? mapFirebaseAuthError(fbErr)
+              : data.error || 'Incorrect credentials. Please check and try again.'
+          );
+        } catch {
+          setErrorMsg('Incorrect credentials. Please check your phone/email and password.');
         }
-        setErrorMsg(
-          code === 'auth/operation-not-allowed'
-            ? mapFirebaseAuthError(fbErr)
-            : data.error || 'Incorrect credentials. Please check and try again.'
-        );
       }
     } catch {
-      setErrorMsg('Unable to reach authentication server. Please try again.');
+      setErrorMsg('Unable to sign in right now. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -582,6 +587,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </svg>
                 <span>{googleBusy ? 'Connecting...' : 'Continue with Google'}</span>
               </button>
+
+              <PWAInstallButton variant="link" />
             </div>
           </form>
         ) : (
@@ -769,6 +776,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </svg>
                 <span>{googleBusy ? 'Connecting...' : 'Continue with Google'}</span>
               </button>
+
+              <PWAInstallButton variant="link" />
             </div>
           </form>
         )}

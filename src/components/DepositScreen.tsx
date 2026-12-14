@@ -133,21 +133,28 @@ export const DepositScreen: React.FC<DepositScreenProps> = ({
   const methodMax = method === 'bKash' ? siteConfig.bkashMaxDeposit : siteConfig.nagadMaxDeposit;
   const isMethodEnabled = method === 'bKash' ? siteConfig.bkashEnabled : siteConfig.nagadEnabled;
 
-  const formatMaxBadge = (maxVal: number) =>
-    maxVal >= 1000 ? `${Math.round(maxVal / 1000)}K` : String(maxVal);
+  const formatLimitBadge = (val: number) =>
+    val >= 1000 && val % 1000 === 0 ? `${val / 1000}K` : String(val);
 
   const channels = CHANNELS_BY_METHOD[method].map((ch) => {
-    const effectiveMin = Math.max(methodMin, ch.min);
+    const effectiveMin = methodMin;
     const effectiveMax = Math.max(effectiveMin, Math.min(methodMax, ch.max));
     return {
       ...ch,
       min: effectiveMin,
       max: effectiveMax,
-      rangeLabel: `Balance:${effectiveMin} - ${formatMaxBadge(effectiveMax)}`,
+      rangeLabel: `Balance:${formatLimitBadge(effectiveMin)} - ${formatLimitBadge(effectiveMax)}`,
     };
   });
   const selectedChannel = channels.find((c) => c.id === channelId) || channels[0];
   const realBalance = typeof user.balance === 'number' ? user.balance : 0;
+
+  const presetAmounts = PRESET_AMOUNTS.some((p) => p.value === selectedChannel.min)
+    ? PRESET_AMOUNTS
+    : [
+        ...PRESET_AMOUNTS,
+        { value: selectedChannel.min, label: formatLimitBadge(selectedChannel.min) },
+      ].sort((a, b) => a.value - b.value);
 
   const parsedAmount = Number(amountInput);
   const isAmountValid =
@@ -329,15 +336,19 @@ export const DepositScreen: React.FC<DepositScreenProps> = ({
     setReceiptBusy(true);
     try {
       if (token === 'firebase' && auth.currentUser) {
-        const nextNeedToBet = await submitFirestoreDepositReceipt(
+        const result = await submitFirestoreDepositReceipt(
           auth.currentUser.uid,
           receiptOrder.orderNumber,
           cleanTrxId
         );
-        onUserUpdated((prev) => ({ ...prev, needToBet: nextNeedToBet }));
+        onUserUpdated((prev) => ({
+          ...prev,
+          needToBet: result.needToBet,
+          ...(typeof result.balance === 'number' ? { balance: result.balance } : {}),
+        }));
         setReceiptOrder({
           ...receiptOrder,
-          status: 'Submitted',
+          status: result.autoApproved ? 'Complete' : 'Submitted',
           trxId: cleanTrxId,
         });
         setGatewayVerifying(true);
@@ -354,6 +365,8 @@ export const DepositScreen: React.FC<DepositScreenProps> = ({
         const data = (await res.json()) as {
           deposit?: DepositOrder;
           needToBet?: number;
+          balance?: number;
+          autoApproved?: boolean;
           error?: string;
         };
         if (!res.ok || !data.deposit) {
@@ -366,10 +379,11 @@ export const DepositScreen: React.FC<DepositScreenProps> = ({
             item.orderNumber === data.deposit?.orderNumber ? (data.deposit as DepositOrder) : item
           )
         );
-        if (typeof data.needToBet === 'number') {
-          const nextNeed = data.needToBet;
-          onUserUpdated((prev) => ({ ...prev, needToBet: nextNeed }));
-        }
+        onUserUpdated((prev) => ({
+          ...prev,
+          ...(typeof data.needToBet === 'number' ? { needToBet: data.needToBet } : {}),
+          ...(typeof data.balance === 'number' ? { balance: data.balance } : {}),
+        }));
         setReceiptOrder(data.deposit);
         setGatewayVerifying(true);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -545,11 +559,19 @@ export const DepositScreen: React.FC<DepositScreenProps> = ({
               <h2 className="font-display text-[15.5px] font-bold text-[#1E2330]">Deposit amount</h2>
             </div>
 
+            {!isMethodEnabled && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-medium text-amber-800">
+                {method} ডিপোজিট সাময়িকভাবে বন্ধ আছে। অনুগ্রহ করে অন্য মাধ্যম ব্যবহার করুন।
+              </div>
+            )}
+
             <div className="grid grid-cols-3 gap-2.5">
-              {PRESET_AMOUNTS.map((preset) => {
+              {presetAmounts.map((preset) => {
                 const active = parsedAmount === preset.value;
                 const disabled =
-                  preset.value < selectedChannel.min || preset.value > selectedChannel.max;
+                  !isMethodEnabled ||
+                  preset.value < selectedChannel.min ||
+                  preset.value > selectedChannel.max;
                 return (
                   <button
                     key={preset.value}
@@ -580,6 +602,7 @@ export const DepositScreen: React.FC<DepositScreenProps> = ({
                 inputMode="numeric"
                 min={selectedChannel.min}
                 max={selectedChannel.max}
+                disabled={!isMethodEnabled}
                 value={amountInput}
                 onChange={(e) => {
                   setAmountInput(e.target.value);
@@ -588,7 +611,7 @@ export const DepositScreen: React.FC<DepositScreenProps> = ({
                 placeholder={`৳${selectedChannel.min.toFixed(2)} - ৳${selectedChannel.max.toLocaleString('en-US', {
                   minimumFractionDigits: 2,
                 })}`}
-                className="w-full bg-transparent text-[14px] font-semibold text-[#1E2330] placeholder:text-[#9CA3AF] placeholder:font-normal tabular-nums focus:outline-none"
+                className="w-full bg-transparent text-[14px] font-semibold text-[#1E2330] placeholder:text-[#9CA3AF] placeholder:font-normal tabular-nums focus:outline-none disabled:opacity-60"
               />
               {amountInput.length > 0 && (
                 <button
@@ -655,98 +678,111 @@ export const DepositScreen: React.FC<DepositScreenProps> = ({
               </div>
             ) : (
               <div className="space-y-3">
-                {history.map((order) => (
-                  <article
-                    key={order.orderNumber}
-                    className="bg-white rounded-2xl p-4 shadow-[0_2px_10px_rgba(16,24,40,0.03)] space-y-3"
-                  >
-                    <div className="flex items-center justify-between pb-2.5 border-b border-[#F1F3F8]">
-                      <span className="px-3.5 py-1 rounded-md bg-[#16A34A] text-white text-xs font-semibold">
-                        Deposit
-                      </span>
-                      <span
-                        className={`text-xs font-semibold ${
-                          order.status === 'Complete'
-                            ? 'text-[#16A34A]'
-                            : order.status === 'Failed'
-                            ? 'text-[#EF4444]'
-                            : order.status === 'Submitted'
-                            ? 'text-[#2563EB]'
-                            : 'text-[#D97706]'
-                        }`}
-                      >
-                        {order.status}
-                      </span>
-                    </div>
+                {history.map((order) => {
+                  const displayStatus =
+                    order.status === 'Complete'
+                      ? 'Complete'
+                      : order.status === 'Failed'
+                      ? 'Failed'
+                      : 'Pending';
+                  const statusClass =
+                    displayStatus === 'Complete'
+                      ? 'text-[#16A34A] bg-[#ECFDF5] border-[#BBF7D0]'
+                      : displayStatus === 'Failed'
+                      ? 'text-[#EF4444] bg-[#FEF2F2] border-[#FECACA]'
+                      : 'text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]';
 
-                    <div className="space-y-2 text-[13px]">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[#7D8496]">Order amount</span>
-                        <span className="font-semibold text-[#E68A1E] tabular-nums">
-                          ৳{order.amount.toFixed(2)}
+                  return (
+                    <article
+                      key={order.orderNumber}
+                      className="bg-white rounded-2xl p-4 shadow-[0_2px_10px_rgba(16,24,40,0.03)] space-y-3"
+                    >
+                      <div className="flex items-center justify-between pb-2.5 border-b border-[#F1F3F8]">
+                        <span className="px-3.5 py-1 rounded-md bg-[#16A34A] text-white text-xs font-semibold">
+                          Deposit
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full border text-xs font-semibold ${statusClass}`}
+                        >
+                          {displayStatus}
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[#7D8496]">Type</span>
-                        <span className="font-medium text-[#4B5563]">{order.channel}</span>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[#7D8496]">Time</span>
-                        <span className="text-[#6B7280] tabular-nums">
-                          {formatOrderTime(order.createdAt)}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[#7D8496] shrink-0">Order number</span>
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-[#4B5563] tabular-nums truncate text-xs">
-                            {order.orderNumber}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyOrder(order.orderNumber)}
-                            aria-label="Copy order number"
-                            className="p-1 text-[#9CA3AF] hover:text-[#4B5563] cursor-pointer shrink-0"
-                          >
-                            {copiedOrderNo === order.orderNumber ? (
-                              <Check className="w-3.5 h-3.5 text-[#16A34A]" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      {order.trxId && (
+                      <div className="space-y-2 text-[13px]">
                         <div className="flex items-center justify-between gap-3">
-                          <span className="text-[#7D8496]">TrxID</span>
-                          <span className="text-[#1E2330] font-medium tabular-nums">
-                            {order.trxId}
+                          <span className="text-[#7D8496]">Order amount</span>
+                          <span className="font-semibold text-[#E68A1E] tabular-nums">
+                            ৳{order.amount.toFixed(2)}
                           </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[#7D8496]">Type</span>
+                          <span className="font-medium text-[#4B5563]">{order.channel}</span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[#7D8496]">Time</span>
+                          <span className="text-[#6B7280] tabular-nums">
+                            {formatOrderTime(order.createdAt)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[#7D8496] shrink-0">Order number</span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[#4B5563] tabular-nums truncate text-xs">
+                              {order.orderNumber}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyOrder(order.orderNumber)}
+                              aria-label="Copy order number"
+                              className="p-1 text-[#9CA3AF] hover:text-[#4B5563] cursor-pointer shrink-0"
+                            >
+                              {copiedOrderNo === order.orderNumber ? (
+                                <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {order.trxId && (
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-[#7D8496]">TrxID</span>
+                            <span className="text-[#1E2330] font-medium tabular-nums">
+                              {order.trxId}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {order.status === 'Submitted' && (
+                        <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] px-3 py-2 text-[11.5px] font-medium text-[#92400E] text-center">
+                          অ্যাডমিন অনুমোদনের অপেক্ষায় (Pending)
                         </div>
                       )}
-                    </div>
 
-                    {order.status === 'Pending' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReceiptOrder(order);
-                          setGatewayVerifying(false);
-                          setTrxIdInput('');
-                          setReceiptError(null);
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className="w-full h-10 rounded-full bg-[#F4C427] hover:bg-[#E7B61A] text-white font-semibold text-sm transition-colors cursor-pointer"
-                      >
-                        Submit Receipt
-                      </button>
-                    )}
-                  </article>
-                ))}
+                      {order.status === 'Pending' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReceiptOrder(order);
+                            setGatewayVerifying(false);
+                            setTrxIdInput('');
+                            setReceiptError(null);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="w-full h-10 rounded-full bg-[#F4C427] hover:bg-[#E7B61A] text-white font-semibold text-sm transition-colors cursor-pointer"
+                        >
+                          Submit Receipt
+                        </button>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </section>

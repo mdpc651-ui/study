@@ -20,6 +20,8 @@ import type {
 } from '../types/auth';
 import { auth } from '../firebase';
 import { fetchFirestoreReferrals } from '../services/firestoreService';
+import { useSiteConfig } from '../services/siteConfigService';
+import { sanitizeReferralDomain } from '../types/siteConfig';
 
 interface ReferScreenProps {
   user: UserProfile;
@@ -137,7 +139,13 @@ export const ReferScreen: React.FC<ReferScreenProps> = ({ user, token, onBack, o
     setAppliedUid('');
   };
 
+  const siteConfig = useSiteConfig();
+  const configuredReferralOrigin = sanitizeReferralDomain(siteConfig.referralDomain);
+
   const shareOrigin = (() => {
+    if (configuredReferralOrigin) {
+      return configuredReferralOrigin;
+    }
     if (typeof window === 'undefined') {
       return 'https://ais-pre-ezk47nv73gekex6wnpalgk-570885706750.asia-northeast1.run.app';
     }

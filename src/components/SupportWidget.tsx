@@ -56,6 +56,38 @@ const QUICK_TOPICS = [
   'মিনিমাম উইথড্র ও একাউন্ট লিমিট কত?',
 ];
 
+function buildLocalSupportReply(
+  question: string,
+  user: UserProfile | null,
+  siteConfig: ReturnType<typeof useSiteConfig>
+): string {
+  const q = question.toLowerCase();
+  const telegram = siteConfig.telegramUrl || TELEGRAM_CHANNEL_URL;
+  const userInfo = user
+    ? `\n\nআপনার একাউন্ট (UID: ${user.uid}): ব্যালেন্স ৳${Number(user.balance || 0).toFixed(2)}, বাকি Need to bet: ৳${Number(user.needToBet || 0).toFixed(2)}।`
+    : '';
+
+  if (q.includes('চালু') || q.includes('বন্ধ') || q.includes('গেম') || q.includes('game') || q.includes('wingo')) {
+    if (siteConfig.maintenanceMode) {
+      return `সাইট এখন সাময়িক রক্ষণাবেক্ষণের জন্য বন্ধ রয়েছে (${siteConfig.maintenanceMessage})। আপডেট পেতে অফিসিয়াল টেলিগ্রাম চ্যানেলে যুক্ত থাকুন: ${telegram}`;
+    }
+    return `Win Go গেম এখন ${siteConfig.wingoEnabled ? 'সম্পূর্ণ চালু আছে (30s, 1m, 3m, 5m)' : 'অ্যাডমিন কর্তৃক সাময়িকভাবে বিরতিতে রাখা হয়েছে'}। সর্বনিম্ন বেট ৳${siteConfig.wingoMinBet} এবং সর্বোচ্চ ৳${siteConfig.wingoMaxBet.toLocaleString()}।${userInfo}`;
+  }
+
+  if (q.includes('ডিপোজিট') || q.includes('deposit') || q.includes('bkash') || q.includes('nagad') || q.includes('trx')) {
+    const autoText = siteConfig.autoDepositEnabled
+      ? 'বর্তমানে Auto-Deposit চালু আছে—TrxID সাবমিট করার সাথে সাথেই টাকা ব্যালেন্সে যোগ হবে।'
+      : 'TrxID সাবমিট করার পর সাধারণত ২–৫ মিনিটের মধ্যে অ্যাডমিন যাচাই করে ব্যালেন্স যোগ করেন।';
+    return `${autoText}\n• bKash (${siteConfig.bkashEnabled ? 'চালু' : 'বন্ধ'}): ${siteConfig.bkashNumber} (সর্বনিম্ন ৳${siteConfig.bkashMinDeposit})\n• Nagad (${siteConfig.nagadEnabled ? 'চালু' : 'বন্ধ'}): ${siteConfig.nagadNumber} (সর্বনিম্ন ৳${siteConfig.nagadMinDeposit})\nসাহায্যের জন্য টেলিগ্রাম: ${telegram}`;
+  }
+
+  if (q.includes('উইথড্র') || q.includes('withdraw') || q.includes('need to bet') || q.includes('মিনিমাম')) {
+    return `উইথড্র নিয়মাবলী:\n• উইথড্র অপশন: ${siteConfig.withdrawEnabled ? 'চালু' : 'সাময়িক বন্ধ'}\n• লিমিট: সর্বনিম্ন ৳${siteConfig.minWithdraw} – সর্বোচ্চ ৳${siteConfig.maxWithdraw.toLocaleString()} (দিনে সর্বোচ্চ ${siteConfig.dailyWithdrawLimit} বার)\n• টার্নওভার: উইথড্র করতে "Need to bet" ০ হতে হবে (যত টাকা ডিপোজিট/বোনাস নেবেন, তার ১ গুণ গেম খেলতে হবে)।${userInfo}\nআরও সহায়তায় টেলিগ্রাম: ${telegram}`;
+  }
+
+  return `ZYROBET 24/7 সহায়তা:\n• bKash: ${siteConfig.bkashNumber} (Min ৳${siteConfig.bkashMinDeposit}) | Nagad: ${siteConfig.nagadNumber} (Min ৳${siteConfig.nagadMinDeposit})\n• মিনিমাম উইথড্র: ৳${siteConfig.minWithdraw} | Win Go: ${siteConfig.wingoEnabled ? 'চালু' : 'বন্ধ'}${userInfo}\nসরাসরি লাইভ সাপোর্টের জন্য আমাদের অফিসিয়াল টেলিগ্রাম চ্যানেলে মেসেজ দিন: ${telegram}`;
+}
+
 function clampButtonPos(x: number, y: number): Point {
   if (typeof window === 'undefined') return { x, y };
   const maxX = Math.max(EDGE_MARGIN, window.innerWidth - BTN_SIZE - EDGE_MARGIN);
@@ -325,6 +357,12 @@ export function SupportWidget({ user, hasBottomNav = false }: SupportWidgetProps
         .filter((m) => m.id !== 'welcome')
         .map((m) => ({ role: m.role, text: m.text }));
 
+      const lastUserText = payloadMessages[payloadMessages.length - 1]?.text || '';
+      const replyWithLocalFallback = () => {
+        const fallbackText = buildLocalSupportReply(lastUserText, user, siteConfig);
+        setMessages((prev) => [...prev, { id: aiMsgId, role: 'model', text: fallbackText }]);
+      };
+
       const res = await fetch('/api/support/chat', {
         method: 'POST',
         headers: {
@@ -351,7 +389,7 @@ export function SupportWidget({ user, hasBottomNav = false }: SupportWidgetProps
           setMessages((prev) => [...prev, { id: aiMsgId, role: 'model', text: data.reply as string }]);
           return;
         }
-        setErrorText(data.error || 'সাপোর্ট সার্ভারে সংযোগ করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+        replyWithLocalFallback();
         return;
       }
 
@@ -377,16 +415,16 @@ export function SupportWidget({ user, hasBottomNav = false }: SupportWidgetProps
       }
 
       if (!createdBubble) {
-        setErrorText('Support AI থেকে উত্তর পাওয়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+        replyWithLocalFallback();
       }
     } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') {
-        if (timedOut) {
-          setErrorText('সাপোর্ট AI থেকে উত্তর আসতে বেশি সময় লাগছে। অনুগ্রহ করে আবার Retry করুন।');
-        }
+      if ((err as { name?: string })?.name === 'AbortError' && !timedOut) {
         return;
       }
-      setErrorText('নেটওয়ার্ক সমস্যা হয়েছে। ইন্টারনেট সংযোগ চেক করে আবার চেষ্টা করুন।');
+      const lastUserText =
+        conversation.filter((m) => m.role === 'user').slice(-1)[0]?.text || '';
+      const fallbackText = buildLocalSupportReply(lastUserText, user, siteConfig);
+      setMessages((prev) => [...prev, { id: aiMsgId, role: 'model', text: fallbackText }]);
     } finally {
       window.clearTimeout(timeoutId);
       setLoading(false);

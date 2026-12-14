@@ -1,6 +1,6 @@
 export type Language = 'en' | 'bn';
 
-export type AuthView = 'login' | 'register' | 'dashboard';
+export type AuthView = 'login' | 'register' | 'dashboard' | 'download' | 'admin' | 'admin-download';
 
 export type LoginTab = 'phone' | 'email';
 
@@ -123,6 +123,7 @@ export interface WithdrawalOrder {
   category: WithdrawCategory;
   channel: WithdrawChannel;
   fullName: string;
+  accountNumber?: string;
   maskedAccount: string;
   amount: number;
   receivedAmount: number;

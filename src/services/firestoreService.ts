@@ -16,6 +16,7 @@ import {
 import type { User as FirebaseUser } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { getLiveSiteConfig } from './siteConfigService';
+import { resolveWingoPeriodsLocally } from './wingoFallback';
 import type {
   DepositMethod,
   DepositOrder,
@@ -299,6 +300,53 @@ export function subscribeFirestorePrivateInfo(
   );
 }
 
+export function subscribeFirestoreUserNode(
+  authUid: string,
+  onData: (patch: { isBanned: boolean }) => void
+): Unsubscribe {
+  const userDocPath = `users/${authUid}`;
+  return onSnapshot(
+    doc(db, 'users', authUid),
+    (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data() as FirestoreUserNode;
+      onData({
+        isBanned: Boolean(data.isBanned),
+      });
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, userDocPath);
+    }
+  );
+}
+
+export type ActiveUserScreen = 'home' | 'wingo' | 'deposit' | 'withdraw' | 'refer' | 'gift';
+
+export async function upsertFirestoreUserPresence(
+  authUid: string,
+  input: {
+    uid: string;
+    displayName: string;
+    currentScreen: ActiveUserScreen;
+    isOnline: boolean;
+  }
+): Promise<void> {
+  const safeUid = /^[0-9]{6,20}$/.test(input.uid) ? input.uid : '100000';
+  const safeDisplayName = (input.displayName || `Member ${safeUid.slice(-4)}`).trim().slice(0, 64) || 'Member';
+  try {
+    await setDoc(doc(db, 'userPresence', authUid), {
+      ownerAuthUid: authUid,
+      uid: safeUid,
+      displayName: safeDisplayName,
+      currentScreen: input.currentScreen,
+      isOnline: input.isOnline,
+      lastActiveAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking heartbeat: ignore transient offline/quota/disconnect errors
+  }
+}
+
 export async function updateFirestoreEmail(
   authUid: string,
   email: string
@@ -431,17 +479,19 @@ export async function submitFirestoreDepositReceipt(
   authUid: string,
   orderNumber: string,
   trxId: string
-): Promise<number> {
+): Promise<{ needToBet: number; balance?: number; autoApproved: boolean }> {
   const cleanTrxId = trxId.trim().slice(0, 64);
   const depositRef = doc(db, 'deposits', orderNumber);
   const privateRef = doc(db, 'users', authUid, 'private', 'info');
 
-  let depositSnap;
-  try {
-    depositSnap = await getDoc(depositRef);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `deposits/${orderNumber}`);
-  }
+  const [siteCfg, depositSnap, privSnap] = await Promise.all([
+    getLiveSiteConfig(),
+    getDoc(depositRef).catch((err) => handleFirestoreError(err, OperationType.GET, `deposits/${orderNumber}`)),
+    getDoc(privateRef).catch((err) =>
+      handleFirestoreError(err, OperationType.GET, `users/${authUid}/private/info`)
+    ),
+  ]);
+
   if (!depositSnap.exists()) {
     throw new Error('Deposit order not found.');
   }
@@ -450,26 +500,24 @@ export async function submitFirestoreDepositReceipt(
     throw new Error('Receipt has already been submitted for this order.');
   }
 
-  let privSnap;
-  try {
-    privSnap = await getDoc(privateRef);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `users/${authUid}/private/info`);
-  }
   if (!privSnap.exists()) {
     throw new Error('Account wallet profile not found.');
   }
   const privData = privSnap.data() as FirestorePrivateInfo;
   const currentNeedToBet = typeof privData.needToBet === 'number' ? privData.needToBet : 0;
   const nextNeedToBet = Number((currentNeedToBet + depData.amount).toFixed(2));
+  const autoApproved = Boolean(siteCfg.autoDepositEnabled);
+  const currentBalance = typeof privData.balance === 'number' ? privData.balance : 0;
+  const nextBalance = Math.min(100000000, Number((currentBalance + depData.amount).toFixed(2)));
 
   const batch = writeBatch(db);
   batch.update(depositRef, {
     trxId: cleanTrxId,
-    status: 'Submitted',
+    status: autoApproved ? 'Complete' : 'Submitted',
     updatedAt: serverTimestamp(),
   });
   batch.update(privateRef, {
+    ...(autoApproved ? { balance: nextBalance } : {}),
     needToBet: nextNeedToBet,
     lastDepositOrder: orderNumber,
     updatedAt: serverTimestamp(),
@@ -481,7 +529,11 @@ export async function submitFirestoreDepositReceipt(
     handleFirestoreError(err, OperationType.UPDATE, `deposits/${orderNumber}`);
   }
 
-  return nextNeedToBet;
+  return {
+    needToBet: nextNeedToBet,
+    ...(autoApproved ? { balance: nextBalance } : {}),
+    autoApproved,
+  };
 }
 
 export async function fetchFirestoreReferrals(
@@ -1087,6 +1139,7 @@ export function subscribeFirestoreWithdrawals(
             category: WithdrawCategory;
             channel: WithdrawChannel;
             fullName: string;
+            accountNumber?: string;
             maskedAccount: string;
             amount: number;
             receivedAmount: number;
@@ -1100,6 +1153,7 @@ export function subscribeFirestoreWithdrawals(
             category: data.category,
             channel: data.channel,
             fullName: data.fullName,
+            accountNumber: data.accountNumber,
             maskedAccount: data.maskedAccount,
             amount: data.amount,
             receivedAmount: data.receivedAmount,
@@ -1174,6 +1228,7 @@ export async function createFirestoreWithdrawalOrder(
     category: account.category,
     channel: account.channel,
     fullName: account.fullName,
+    accountNumber: account.accountNumber,
     maskedAccount: account.maskedAccount,
     amount,
     receivedAmount: amount,
@@ -1201,6 +1256,7 @@ export async function createFirestoreWithdrawalOrder(
       category: account.category,
       channel: account.channel,
       fullName: account.fullName,
+      accountNumber: account.accountNumber,
       maskedAccount: account.maskedAccount,
       amount,
       receivedAmount: amount,
@@ -1295,6 +1351,7 @@ export function subscribeFirestoreWingoBets(
 export async function placeFirestoreWingoBet(
   authUid: string,
   input: {
+    memberUid?: string;
     mode: WingoMode;
     periodNumber: string;
     betType: WingoBetType;
@@ -1332,6 +1389,23 @@ export async function placeFirestoreWingoBet(
     handleFirestoreError(err, OperationType.GET, `users/${authUid}/wingoBets/${betId}`);
   }
 
+  let resolvedMemberUid =
+    input.memberUid && /^[0-9]{6,20}$/.test(input.memberUid) ? input.memberUid : '';
+  if (!resolvedMemberUid) {
+    try {
+      const nodeSnap = await getDoc(doc(db, 'users', authUid));
+      if (nodeSnap.exists()) {
+        const nodeUid = (nodeSnap.data() as FirestoreUserNode).uid;
+        if (nodeUid && /^[0-9]{6,20}$/.test(nodeUid)) {
+          resolvedMemberUid = nodeUid;
+        }
+      }
+    } catch {
+      // fall back below
+    }
+  }
+  if (!resolvedMemberUid) resolvedMemberUid = '100000';
+
   const privateRef = doc(db, 'users', authUid, 'private', 'info');
   let privSnap;
   try {
@@ -1354,6 +1428,9 @@ export async function placeFirestoreWingoBet(
   const nextNeedToBet = Number(Math.max(0, currentNeed - amount).toFixed(2));
   const contractAmount = Number((amount * 0.98).toFixed(2));
 
+  const liveBetDocId = `${authUid}_${betId}`;
+  const liveBetRef = doc(db, 'wingoLiveBets', liveBetDocId);
+
   const batch = writeBatch(db);
   batch.set(betRef, {
     betId,
@@ -1364,6 +1441,21 @@ export async function placeFirestoreWingoBet(
     betValue: input.betValue,
     amount,
     contractAmount,
+    status: 'Pending',
+    resultNumber: -1,
+    payout: 0,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(liveBetRef, {
+    betDocId: liveBetDocId,
+    betId,
+    ownerAuthUid: authUid,
+    memberUid: resolvedMemberUid,
+    mode: input.mode,
+    periodNumber: input.periodNumber,
+    betType: input.betType,
+    betValue: input.betValue,
+    amount,
     status: 'Pending',
     resultNumber: -1,
     payout: 0,
@@ -1444,31 +1536,60 @@ export async function settleFirestoreWingoBets(
     }
   }
 
-  const res = await fetch('/api/wingo/resolve-periods', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      queries: uniqueQueries,
-      bets: pendingBets.map((b) => ({
-        betId: b.betId,
-        userId: authUid,
+  let resolvedMap: Record<
+    string,
+    { periodNumber: string; mode: WingoMode; number: number }
+  > = {};
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch('/api/wingo/resolve-periods', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        queries: uniqueQueries,
+        bets: pendingBets.map((b) => ({
+          betId: b.betId,
+          userId: authUid,
+          mode: b.mode,
+          periodNumber: b.periodNumber,
+          betType: b.betType,
+          betValue: b.betValue,
+          amount: b.amount,
+        })),
+      }),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as {
+        results?: Record<
+          string,
+          { periodNumber: string; mode: WingoMode; number: number }
+        >;
+      };
+      if (data.results && typeof data.results === 'object') {
+        resolvedMap = data.results;
+      }
+    }
+  } catch {
+    // static / zero-billing fallback below
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+
+  if (Object.keys(resolvedMap).length === 0) {
+    resolvedMap = await resolveWingoPeriodsLocally(
+      pendingBets.map((b) => ({
         mode: b.mode,
         periodNumber: b.periodNumber,
         betType: b.betType,
         betValue: b.betValue,
         amount: b.amount,
-      })),
-    }),
-  });
-  if (!res.ok) return [];
-
-  const data = (await res.json()) as {
-    results?: Record<
-      string,
-      { periodNumber: string; mode: WingoMode; number: number }
-    >;
-  };
-  const resolvedMap = data.results || {};
+      }))
+    );
+  }
 
   const settledList: WingoBetRecord[] = [];
   const privateRef = doc(db, 'users', authUid, 'private', 'info');
@@ -1480,6 +1601,8 @@ export async function settleFirestoreWingoBets(
     const payout = evaluateWingoPayout(bet.betType, bet.betValue, bet.amount, outcome.number);
     const nextStatus: 'Won' | 'Lost' = payout > 0 ? 'Won' : 'Lost';
     const betRef = doc(db, 'users', authUid, 'wingoBets', bet.betId);
+    const liveBetRef = doc(db, 'wingoLiveBets', `${authUid}_${bet.betId}`);
+    const liveSnap = await getDoc(liveBetRef).catch(() => null);
 
     if (nextStatus === 'Won') {
       let privSnap;
@@ -1499,6 +1622,14 @@ export async function settleFirestoreWingoBets(
         payout,
         settledAt: serverTimestamp(),
       });
+      if (liveSnap?.exists()) {
+        batch.update(liveBetRef, {
+          status: 'Won',
+          resultNumber: outcome.number,
+          payout,
+          settledAt: serverTimestamp(),
+        });
+      }
       batch.update(privateRef, {
         balance: nextBal,
         lastWingoBet: bet.betId,
@@ -1518,12 +1649,29 @@ export async function settleFirestoreWingoBets(
       }
     } else {
       try {
-        await updateDoc(betRef, {
-          status: 'Lost',
-          resultNumber: outcome.number,
-          payout: 0,
-          settledAt: serverTimestamp(),
-        });
+        if (liveSnap?.exists()) {
+          const batch = writeBatch(db);
+          batch.update(betRef, {
+            status: 'Lost',
+            resultNumber: outcome.number,
+            payout: 0,
+            settledAt: serverTimestamp(),
+          });
+          batch.update(liveBetRef, {
+            status: 'Lost',
+            resultNumber: outcome.number,
+            payout: 0,
+            settledAt: serverTimestamp(),
+          });
+          await batch.commit();
+        } else {
+          await updateDoc(betRef, {
+            status: 'Lost',
+            resultNumber: outcome.number,
+            payout: 0,
+            settledAt: serverTimestamp(),
+          });
+        }
         settledList.push({
           ...bet,
           status: 'Lost',

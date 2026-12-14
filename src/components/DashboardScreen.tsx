@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, LogOut, X, Mail, RotateCw, Check } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { Language, UserProfile } from '../types/auth';
@@ -11,8 +11,13 @@ import { GiftScreen } from './GiftScreen';
 import { WithdrawScreen } from './WithdrawScreen';
 import { WingoScreen } from './WingoScreen';
 import { ZyroLogo } from './ZyroLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 import { auth } from '../firebase';
-import { fetchFirestoreUserProfile, updateFirestoreEmail } from '../services/firestoreService';
+import {
+  fetchFirestoreUserProfile,
+  updateFirestoreEmail,
+  type ActiveUserScreen,
+} from '../services/firestoreService';
 import { useSiteConfig } from '../services/siteConfigService';
 
 interface DashboardScreenProps {
@@ -23,6 +28,7 @@ interface DashboardScreenProps {
   onToggleLang: () => void;
   onUserUpdated: (updater: UserProfile | ((prev: UserProfile) => UserProfile)) => void;
   onLogout: () => void;
+  onScreenChange?: (screen: ActiveUserScreen) => void;
 }
 
 const VIP_WHEEL_REMOTE_URL = 'https://i.postimg.cc/jjdsZVbc/IMG-20261130-155506-477.jpg';
@@ -37,12 +43,22 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   token,
   onUserUpdated,
   onLogout,
+  onScreenChange,
 }) => {
   const siteConfig = useSiteConfig();
   const [activeTab, setActiveTab] = useState<DashboardTab>('home');
   const [showDeposit, setShowDeposit] = useState(false);
   const [depositReturnToWingo, setDepositReturnToWingo] = useState(false);
   const [showWingo, setShowWingo] = useState(false);
+
+  useEffect(() => {
+    const currentScreen: ActiveUserScreen = showDeposit
+      ? 'deposit'
+      : showWingo
+      ? 'wingo'
+      : activeTab;
+    onScreenChange?.(currentScreen);
+  }, [activeTab, onScreenChange, showDeposit, showWingo]);
   const [bannerSrc, setBannerSrc] = useState(VIP_WHEEL_REMOTE_URL);
   const [promoSrc, setPromoSrc] = useState(PROMO_BANNER_REMOTE_URL);
   const [lotterySrc, setLotterySrc] = useState(LOTTERY_GAMES_REMOTE_URL);
@@ -280,14 +296,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <ZyroLogo variant="brand" size="lg" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => openDeposit(false)}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-gradient-to-b from-[#FF6A6C] to-[#F34548] text-white font-medium text-[14px] flex items-center gap-1 shadow-[0_2px_8px_rgba(243,69,72,0.28)] hover:brightness-95 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <ArrowDown className="w-4 h-4 stroke-[2.5]" />
-            <span>Deposit</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
+            <button
+              type="button"
+              onClick={() => openDeposit(false)}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-gradient-to-b from-[#FF6A6C] to-[#F34548] text-white font-medium text-[14px] flex items-center gap-1 shadow-[0_2px_8px_rgba(243,69,72,0.28)] hover:brightness-95 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ArrowDown className="w-4 h-4 stroke-[2.5]" />
+              <span>Deposit</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -661,6 +680,21 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       </p>
                     )}
                   </form>
+
+                  <PWAInstallButton variant="card" />
+
+                  {user.email?.toLowerCase() === 'mdpc651@gmail.com' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveNotice(null);
+                        window.location.hash = '#/admin';
+                      }}
+                      className="w-full h-10 rounded-xl bg-slate-900 text-white font-semibold text-xs flex items-center justify-center gap-1.5 hover:bg-slate-800 transition-all cursor-pointer"
+                    >
+                      <span>Open Admin Panel (#/admin)</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
@@ -8,6 +9,10 @@ const DEFAULT_API_BASE = 'https://ais-pre-ezk47nv73gekex6wnpalgk-570885706750.as
 const isSingleFileMode =
   Boolean((window as unknown as { __ZYRO_SINGLE_FILE__?: boolean }).__ZYRO_SINGLE_FILE__) ||
   window.location.protocol === 'file:';
+
+if (!Capacitor.isNativePlatform() && !isSingleFileMode && 'serviceWorker' in navigator) {
+  registerSW({ immediate: true });
+}
 
 if (Capacitor.isNativePlatform() || isSingleFileMode) {
   const apiBase =

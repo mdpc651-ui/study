@@ -30,6 +30,7 @@ import {
   subscribeFirestoreWingoBets,
 } from '../services/firestoreService';
 import { useSiteConfig } from '../services/siteConfigService';
+import { buildClientWingoState } from '../services/wingoFallback';
 
 const BALLS_REMOTE_URL = 'https://i.postimg.cc/RhvSbGNt/IMG-20261130-184511-420.jpg';
 const BALLS_LOCAL_FALLBACK = '/assets/wingo_balls_0_9.jpg';
@@ -131,6 +132,17 @@ function getWinResultMeta(num: number) {
     chipBg: '#FA5252',
     sizeBn,
   };
+}
+
+function formatHistoryTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yyyy = date.getFullYear();
+  const hh = String(date.getHours()).padStart(2, '0');
+  const min = String(date.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy}, ${hh}:${min}`;
 }
 
 export const WingoScreen: React.FC<WingoScreenProps> = ({
@@ -342,26 +354,40 @@ export const WingoScreen: React.FC<WingoScreenProps> = ({
     return () => window.clearTimeout(timer);
   }, [settledPopup, winPopupAutoClose]);
 
-  // Fetch global synchronized state from server
+  // Fetch global synchronized state from server (or client/Firestore engine on zero-billing static host)
   const fetchWingoState = useCallback(
     async (targetMode: WingoMode, targetPage: number) => {
+      let data: WingoStateResponse | null = null;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 3500);
       try {
-        const res = await fetch(`/api/wingo/state?mode=${targetMode}&page=${targetPage}`);
-        if (!res.ok) return;
-        const data = (await res.json()) as WingoStateResponse;
-        serverOffsetMsRef.current = data.serverNowMs - Date.now();
-        endTimeMsRef.current = data.currentPeriod.endTimeMs;
-        lastFetchedPeriodRef.current = data.currentPeriod.periodNumber;
-        setWingoState(data);
-
-        const remSec = Math.max(
-          0,
-          Math.ceil((data.currentPeriod.endTimeMs - (Date.now() + serverOffsetMsRef.current)) / 1000)
-        );
-        setRemainingSeconds(remSec);
+        const res = await fetch(`/api/wingo/state?mode=${targetMode}&page=${targetPage}`, {
+          signal: controller.signal,
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          data = (await res.json()) as WingoStateResponse;
+        }
       } catch {
-        // retry on next tick
+        // fall back to client/Firestore engine below
+      } finally {
+        window.clearTimeout(timeoutId);
       }
+
+      if (!data) {
+        data = await buildClientWingoState(targetMode, targetPage);
+      }
+
+      serverOffsetMsRef.current = data.serverNowMs - Date.now();
+      endTimeMsRef.current = data.currentPeriod.endTimeMs;
+      lastFetchedPeriodRef.current = data.currentPeriod.periodNumber;
+      setWingoState(data);
+
+      const remSec = Math.max(
+        0,
+        Math.ceil((data.currentPeriod.endTimeMs - (Date.now() + serverOffsetMsRef.current)) / 1000)
+      );
+      setRemainingSeconds(remSec);
     },
     []
   );
@@ -512,6 +538,7 @@ export const WingoScreen: React.FC<WingoScreenProps> = ({
     try {
       if (token === 'firebase' && auth.currentUser) {
         const res = await placeFirestoreWingoBet(auth.currentUser.uid, {
+          memberUid: user.uid,
           mode,
           periodNumber: wingoState.currentPeriod.periodNumber,
           betType: betSheet.betType,
@@ -1208,9 +1235,9 @@ export const WingoScreen: React.FC<WingoScreenProps> = ({
 
         {/* Tab 3: My Betting History */}
         {historyTab === 'my' && (
-          <div className="bg-white rounded-2xl p-3.5 shadow-[0_4px_14px_rgba(16,24,40,0.05)] space-y-2.5">
+          <div className="bg-white rounded-2xl shadow-[0_4px_14px_rgba(16,24,40,0.05)] overflow-hidden">
             {filteredMyBets.length === 0 ? (
-              <div className="py-10 text-center space-y-1.5">
+              <div className="py-10 px-4 text-center space-y-1.5">
                 <p className="text-[13px] font-semibold text-[#5A6070]">
                   No bets placed in {activeModeLabel} yet
                 </p>
@@ -1219,72 +1246,91 @@ export const WingoScreen: React.FC<WingoScreenProps> = ({
                 </p>
               </div>
             ) : (
-              filteredMyBets.map((bet) => {
-                const badgeBg =
-                  bet.betValue === 'Green'
-                    ? 'bg-[#18B660]'
-                    : bet.betValue === 'Violet'
-                    ? 'bg-[#B659FE]'
-                    : bet.betValue === 'Red'
-                    ? 'bg-[#FB5B5B]'
-                    : bet.betValue === 'Big'
-                    ? 'bg-[#FFA82E]'
-                    : bet.betValue === 'Small'
-                    ? 'bg-[#6BA4FF]'
-                    : 'bg-[#1E2330]';
+              <div className="divide-y divide-slate-100">
+                {filteredMyBets.map((bet) => {
+                  const val = bet.betValue;
+                  const upperVal = val.toUpperCase();
+                  let tileStyle = 'bg-[#1E2330] text-[15px]';
+                  if (val === 'Big') {
+                    tileStyle = 'bg-[#FF9F43] text-[12px]';
+                  } else if (val === 'Small') {
+                    tileStyle = 'bg-[#2B78F6] text-[10.5px]';
+                  } else if (val === 'Green') {
+                    tileStyle = 'bg-[#18B660] text-[10.5px]';
+                  } else if (val === 'Red') {
+                    tileStyle = 'bg-[#FB5B5B] text-[12px]';
+                  } else if (val === 'Violet') {
+                    tileStyle = 'bg-[#B659FE] text-[10px]';
+                  } else {
+                    const num = Number(val);
+                    if (num === 0) {
+                      tileStyle = 'bg-gradient-to-br from-[#FB5B5B] to-[#B659FE] text-[17px]';
+                    } else if (num === 5) {
+                      tileStyle = 'bg-gradient-to-br from-[#18B660] to-[#B659FE] text-[17px]';
+                    } else if ([1, 3, 7, 9].includes(num)) {
+                      tileStyle = 'bg-[#18B660] text-[17px]';
+                    } else {
+                      tileStyle = 'bg-[#FB5B5B] text-[17px]';
+                    }
+                  }
 
-                return (
-                  <div
-                    key={bet.betId}
-                    className="rounded-xl border border-slate-100 bg-[#FAFAFC] px-3 py-2.5 flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`w-10 h-10 rounded-xl ${badgeBg} text-white font-display font-extrabold text-[12px] flex items-center justify-center shrink-0 shadow-sm`}
-                      >
-                        {bet.betValue}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="font-display italic font-bold text-[12.5px] text-[#1E2330] tabular-nums truncate">
-                          {bet.periodNumber}
-                        </p>
-                        <p className="text-[11px] text-[#6B7280] mt-0.5">
-                          Stake ৳{bet.amount.toFixed(2)} •{' '}
-                          {bet.status === 'Pending'
-                            ? 'Waiting draw...'
-                            : `Result: ${bet.resultNumber}`}
-                        </p>
+                  const timeText = formatHistoryTimestamp(bet.createdAt);
+
+                  return (
+                    <div
+                      key={bet.betId}
+                      className="px-3.5 py-3 flex items-center justify-between gap-3 bg-white"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-11 h-11 rounded-[10px] ${tileStyle} text-white font-extrabold tracking-tight flex items-center justify-center shrink-0 select-none`}
+                        >
+                          {upperVal}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[14px] font-bold text-[#1E2330] tabular-nums leading-snug truncate">
+                            {bet.periodNumber}
+                          </p>
+                          <p className="text-[11.5px] text-[#6B7280] tabular-nums mt-0.5 leading-tight">
+                            {timeText || `৳${bet.amount.toFixed(2)}`}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0 flex flex-col items-end">
+                        {bet.status === 'Pending' ? (
+                          <>
+                            <span className="inline-flex items-center justify-center min-w-[66px] px-2.5 py-[2px] rounded-[6px] border border-[#E5A000]/75 text-[#B88400] text-[11px] font-medium leading-tight">
+                              Pending
+                            </span>
+                            <span className="text-[13.5px] font-bold text-[#6B7280] tabular-nums mt-1 leading-tight">
+                              ৳{bet.amount.toFixed(2)}
+                            </span>
+                          </>
+                        ) : bet.status === 'Won' ? (
+                          <>
+                            <span className="inline-flex items-center justify-center min-w-[66px] px-2.5 py-[2px] rounded-[6px] border border-[#18B660]/75 text-[#18B660] text-[11px] font-medium leading-tight">
+                              Success
+                            </span>
+                            <span className="text-[13.5px] font-bold text-[#18B660] tabular-nums mt-1 leading-tight">
+                              +{bet.payout.toFixed(2)}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="inline-flex items-center justify-center min-w-[66px] px-2.5 py-[2px] rounded-[6px] border border-[#FB5B5B]/75 text-[#FB5B5B] text-[11px] font-medium leading-tight">
+                              Failed
+                            </span>
+                            <span className="text-[13.5px] font-bold text-[#FB5B5B] tabular-nums mt-1 leading-tight">
+                              -{bet.amount.toFixed(2)}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
-
-                    <div className="text-right shrink-0">
-                      {bet.status === 'Pending' ? (
-                        <span className="inline-block px-2 py-0.5 rounded bg-[#FFF7DF] text-[#B88400] text-[11px] font-bold">
-                          Pending
-                        </span>
-                      ) : bet.status === 'Won' ? (
-                        <>
-                          <span className="block text-[11px] font-bold text-[#18B660]">
-                            Succeed
-                          </span>
-                          <span className="font-display font-extrabold text-[13px] text-[#18B660] tabular-nums">
-                            +৳{bet.payout.toFixed(2)}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="block text-[11px] font-bold text-[#FB5B5B]">
-                            Failed
-                          </span>
-                          <span className="font-display font-bold text-[12.5px] text-[#FB5B5B] tabular-nums">
-                            -৳{bet.amount.toFixed(2)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
+                  );
+                })}
+              </div>
             )}
           </div>
         )}

@@ -110,74 +110,101 @@ export const PayServiceGateway: React.FC<PayServiceGatewayProps> = ({
       </header>
 
       {verifying ? (
-        /* Screenshot 3: Verifying ("যাচাই করা হচ্ছে") View */
-        <main className="w-full max-w-[540px] mx-auto px-4 pt-7 pb-12 flex-1 flex flex-col">
-          <div className="text-center space-y-1.5 mb-6">
-            <h1 className="text-[22px] font-extrabold text-[#111827]">যাচাই করা হচ্ছে</h1>
-            <p className="text-[13px] text-[#6B7280] leading-relaxed">
-              ট্রানজ্যাকশন আইডি পাওয়া গেছে। পেমেন্ট যাচাইয়ের অপেক্ষায় আছে।
-            </p>
-          </div>
+        /* Verifying ("Pending • যাচাই করা হচ্ছে") OR Instant Auto-Deposit Complete View */
+        (() => {
+          const isAutoCompleted = order.status === 'Complete';
+          return (
+            <main className="w-full max-w-[540px] mx-auto px-4 pt-7 pb-12 flex-1 flex flex-col">
+              <div className="text-center space-y-1.5 mb-6">
+                <h1 className="text-[22px] font-extrabold text-[#111827]">
+                  {isAutoCompleted ? 'ডিপোজিট সফল হয়েছে!' : 'Pending • যাচাই করা হচ্ছে'}
+                </h1>
+                <p className="text-[13px] text-[#6B7280] leading-relaxed">
+                  {isAutoCompleted
+                    ? `অটো-ডিপোজিট চালু থাকায় আপনার ব্যালেন্সে BDT ${order.amount.toFixed(2)} সাথে সাথেই যোগ হয়েছে।`
+                    : 'ট্রানজ্যাকশন আইডি জমা হয়েছে। অর্ডারটি এখন Pending অবস্থায় অ্যাডমিন অনুমোদনের অপেক্ষায় আছে।'}
+                </p>
+              </div>
 
-          <section className="bg-white border border-[#E5E7EB] rounded-2xl px-4 py-2 shadow-[0_2px_10px_rgba(16,24,40,0.03)]">
-            <div className="py-3.5 border-b border-dashed border-[#E5E7EB] flex items-center justify-between gap-3">
-              <span className="text-[13px] text-[#6B7280]">অর্ডার আইডি</span>
-              <span className="text-[13px] font-mono font-medium text-[#111827] tabular-nums text-right break-all">
-                {order.orderNumber}
-              </span>
-            </div>
+              <section className="bg-white border border-[#E5E7EB] rounded-2xl px-4 py-2 shadow-[0_2px_10px_rgba(16,24,40,0.03)]">
+                <div className="py-3.5 border-b border-dashed border-[#E5E7EB] flex items-center justify-between gap-3">
+                  <span className="text-[13px] text-[#6B7280]">অর্ডার আইডি</span>
+                  <span className="text-[13px] font-mono font-medium text-[#111827] tabular-nums text-right break-all">
+                    {order.orderNumber}
+                  </span>
+                </div>
 
-            <div className="py-3.5 border-b border-dashed border-[#E5E7EB] flex items-center justify-between gap-3">
-              <span className="text-[13px] text-[#6B7280]">পরিমাণ</span>
-              <span className="font-display italic font-extrabold text-[17px] text-[#0B6E43] tabular-nums">
-                BDT {order.amount.toFixed(2)}
-              </span>
-            </div>
+                <div className="py-3.5 border-b border-dashed border-[#E5E7EB] flex items-center justify-between gap-3">
+                  <span className="text-[13px] text-[#6B7280]">পরিমাণ</span>
+                  <span className="font-display italic font-extrabold text-[17px] text-[#0B6E43] tabular-nums">
+                    BDT {order.amount.toFixed(2)}
+                  </span>
+                </div>
 
-            <div className="py-3.5 border-b border-dashed border-[#E5E7EB] flex items-center justify-between gap-3">
-              <span className="text-[13px] text-[#6B7280]">পেমেন্ট চ্যানেল</span>
-              <span
-                className={`px-2.5 py-0.5 rounded font-display italic font-extrabold text-[12.5px] ${cfg.channelBadgeClass}`}
+                <div className="py-3.5 border-b border-dashed border-[#E5E7EB] flex items-center justify-between gap-3">
+                  <span className="text-[13px] text-[#6B7280]">পেমেন্ট চ্যানেল</span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded font-display italic font-extrabold text-[12.5px] ${cfg.channelBadgeClass}`}
+                  >
+                    {cfg.channelCode}
+                  </span>
+                </div>
+
+                <div className="py-3.5 border-b border-dashed border-[#E5E7EB] flex items-center justify-between gap-3">
+                  <span className="text-[13px] text-[#6B7280]">জমা দেওয়া TrxID</span>
+                  <span className="px-2.5 py-1 rounded-md bg-[#F1F5F9] text-[#1E293B] font-mono text-[12.5px] tabular-nums">
+                    {order.trxId || trxIdInput.trim()}
+                  </span>
+                </div>
+
+                <div className="py-3.5 flex items-center justify-between gap-3">
+                  <span className="text-[13px] text-[#6B7280]">স্থিতি</span>
+                  {isAutoCompleted ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ECFDF5] border border-[#BBF7D0] text-[#15803D] text-[12.5px] font-bold">
+                      <span className="w-2 h-2 rounded-full bg-[#16A34A]" aria-hidden="true" />
+                      <span>Complete • সফল</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] text-[12.5px] font-bold">
+                      <span className="w-2 h-2 rounded-full bg-[#D97706]" aria-hidden="true" />
+                      <span>Pending • যাচাই করা হচ্ছে</span>
+                    </span>
+                  )}
+                </div>
+              </section>
+
+              {isAutoCompleted ? (
+                <div className="mt-4 bg-[#ECFDF5] border border-[#BBF7D0] rounded-xl px-3.5 py-3 flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-[#16A34A] shrink-0 mt-0.5" />
+                  <p className="text-[12.5px] text-[#166534] leading-relaxed">
+                    আপনার ওয়ালেট ব্যালেন্সে টাকা যোগ হয়ে গেছে। এখনই ফিরে গিয়ে Win Go বা অন্যান্য ফিচার ব্যবহার করতে পারবেন।
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-4 bg-[#FFFBEB] border border-[#FDE68A] rounded-xl px-3.5 py-3 flex items-start gap-2.5">
+                  <Info className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                  <p className="text-[12.5px] text-[#92400E] leading-relaxed">
+                    অ্যাডমিন যাচাই করে অনুমোদন দিলে আপনার ব্যালেন্সে টাকা যোগ হবে। অনুগ্রহ করে বারবার জমা দেবেন না।
+                  </p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={onReturnToMerchant}
+                className="mt-5 w-full h-12 rounded-xl bg-[#0B6E43] hover:bg-[#095C38] active:scale-[0.99] text-white font-bold text-[15px] shadow-[0_4px_12px_rgba(11,110,67,0.24)] transition-all cursor-pointer"
               >
-                {cfg.channelCode}
-              </span>
-            </div>
+                বণিকের কাছে ফিরে যান
+              </button>
 
-            <div className="py-3.5 border-b border-dashed border-[#E5E7EB] flex items-center justify-between gap-3">
-              <span className="text-[13px] text-[#6B7280]">জমা দেওয়া TrxID</span>
-              <span className="px-2.5 py-1 rounded-md bg-[#F1F5F9] text-[#1E293B] font-mono text-[12.5px] tabular-nums">
-                {order.trxId || trxIdInput.trim()}
-              </span>
-            </div>
-
-            <div className="py-3.5 flex items-center justify-between gap-3">
-              <span className="text-[13px] text-[#6B7280]">স্থিতি</span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ECFDF5] text-[#0B6E43] text-[12.5px] font-bold">
-                <span className="w-2 h-2 rounded-full bg-[#0B6E43]" aria-hidden="true" />
-                <span>যাচাই করা হচ্ছে</span>
-              </span>
-            </div>
-          </section>
-
-          <div className="mt-4 bg-[#FFFBEB] border border-[#FDE68A] rounded-xl px-3.5 py-3 flex items-start gap-2.5">
-            <Info className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
-            <p className="text-[12.5px] text-[#92400E] leading-relaxed">
-              অনুগ্রহ করে বারবার জমা দেবেন না। সাধারণত ১-৫ মিনিটের মধ্যে যাচাই সম্পন্ন হয়।
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={onReturnToMerchant}
-            className="mt-5 w-full h-12 rounded-xl bg-[#0B6E43] hover:bg-[#095C38] active:scale-[0.99] text-white font-bold text-[15px] shadow-[0_4px_12px_rgba(11,110,67,0.24)] transition-all cursor-pointer"
-          >
-            বণিকের কাছে ফিরে যান
-          </button>
-
-          <p className="mt-6 text-[13px] text-[#1F2937] leading-relaxed">
-            আবার পেমেন্ট করবেন না। ভুল ট্রানজ্যাকশন আইডি দিলে একই অর্ডারে সংশোধন করুন।
-          </p>
-        </main>
+              {!isAutoCompleted && (
+                <p className="mt-6 text-[13px] text-[#1F2937] leading-relaxed">
+                  আবার পেমেন্ট করবেন না। ভুল ট্রানজ্যাকশন আইডি দিলে একই অর্ডারে সংশোধন করুন।
+                </p>
+              )}
+            </main>
+          );
+        })()
       ) : (
         /* Screenshots 1 & 2: Payment Wallet + Guide Image + TrxID Input View */
         <main className="w-full max-w-[540px] mx-auto px-4 pt-3.5 pb-12 flex-1 flex flex-col">

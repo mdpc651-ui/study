@@ -7,6 +7,7 @@ export interface SiteConfig {
   nagadMaxDeposit: number;
   bkashMinDeposit: number;
   bkashMaxDeposit: number;
+  autoDepositEnabled: boolean;
   minWithdraw: number;
   maxWithdraw: number;
   dailyWithdrawLimit: number;
@@ -18,6 +19,7 @@ export interface SiteConfig {
   signupBonus: number;
   announcementText: string;
   telegramUrl: string;
+  referralDomain: string;
   maintenanceMode: boolean;
   maintenanceMessage: string;
 }
@@ -31,6 +33,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   nagadMaxDeposit: 50000,
   bkashMinDeposit: 500,
   bkashMaxDeposit: 50000,
+  autoDepositEnabled: false,
   minWithdraw: 500,
   maxWithdraw: 25000,
   dailyWithdrawLimit: 3,
@@ -43,6 +46,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   announcementText:
     'Our customer service will never send any links to members. Please verify official channels.',
   telegramUrl: 'https://t.me/+Ij1ExyAxxQpiMGM9',
+  referralDomain: '',
   maintenanceMode: false,
   maintenanceMessage: 'Site is under scheduled maintenance. Please check back shortly.',
 };
@@ -57,6 +61,25 @@ function sanitizeString(val: unknown, fallback: string, maxLen: number): string 
   if (typeof val !== 'string') return fallback;
   const trimmed = val.trim();
   return trimmed.length > 0 ? trimmed.slice(0, maxLen) : fallback;
+}
+
+export function sanitizeReferralDomain(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return '';
+    }
+    if (!parsed.hostname || !/^[a-zA-Z0-9.-]+$/.test(parsed.hostname)) {
+      return '';
+    }
+    return parsed.origin.slice(0, 200);
+  } catch {
+    return '';
+  }
 }
 
 export function normalizeSiteConfig(raw?: Partial<Record<keyof SiteConfig, unknown>> | null): SiteConfig {
@@ -114,6 +137,10 @@ export function normalizeSiteConfig(raw?: Partial<Record<keyof SiteConfig, unkno
     nagadMaxDeposit,
     bkashMinDeposit,
     bkashMaxDeposit,
+    autoDepositEnabled:
+      typeof raw.autoDepositEnabled === 'boolean'
+        ? raw.autoDepositEnabled
+        : DEFAULT_SITE_CONFIG.autoDepositEnabled,
     minWithdraw,
     maxWithdraw,
     dailyWithdrawLimit: Math.floor(
@@ -138,6 +165,7 @@ export function normalizeSiteConfig(raw?: Partial<Record<keyof SiteConfig, unkno
       typeof raw.telegramUrl === 'string'
         ? raw.telegramUrl.trim().slice(0, 300)
         : DEFAULT_SITE_CONFIG.telegramUrl,
+    referralDomain: sanitizeReferralDomain(raw.referralDomain),
     maintenanceMode:
       typeof raw.maintenanceMode === 'boolean'
         ? raw.maintenanceMode

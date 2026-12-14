@@ -417,6 +417,11 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "accountNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64
+        },
         "maskedAccount": {
           "type": "string",
           "minLength": 4,
@@ -548,6 +553,7 @@
         "nagadMaxDeposit": { "type": "number" },
         "bkashMinDeposit": { "type": "number" },
         "bkashMaxDeposit": { "type": "number" },
+        "autoDepositEnabled": { "type": "boolean" },
         "minWithdraw": { "type": "number" },
         "maxWithdraw": { "type": "number" },
         "dailyWithdrawLimit": { "type": "number" },
@@ -559,6 +565,11 @@
         "signupBonus": { "type": "number" },
         "announcementText": { "type": "string", "maxLength": 500 },
         "telegramUrl": { "type": "string", "maxLength": 300 },
+        "referralDomain": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^(|https?://[a-zA-Z0-9.-]+(:[0-9]+)?)$"
+        },
         "maintenanceMode": { "type": "boolean" },
         "maintenanceMessage": { "type": "string", "maxLength": 500 },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -572,6 +583,7 @@
         "nagadMaxDeposit",
         "bkashMinDeposit",
         "bkashMaxDeposit",
+        "autoDepositEnabled",
         "minWithdraw",
         "maxWithdraw",
         "dailyWithdrawLimit",
@@ -600,6 +612,133 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["mode", "periodNumber", "number", "revealAfter", "updatedAt"]
+    },
+    "UserPresence": {
+      "title": "UserPresence",
+      "description": "Real-time member online heartbeat and current active screen for Admin Panel active-user monitoring.",
+      "type": "object",
+      "properties": {
+        "ownerAuthUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 20,
+          "pattern": "^[0-9]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "currentScreen": {
+          "type": "string",
+          "enum": ["home", "wingo", "deposit", "withdraw", "refer", "gift"]
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerAuthUid",
+        "uid",
+        "displayName",
+        "currentScreen",
+        "isOnline",
+        "lastActiveAt"
+      ]
+    },
+    "WingoLiveBet": {
+      "title": "WingoLiveBet",
+      "description": "Root-level live Win Go bet feed allowing Admin Panel to inspect real-time stakes per period and option.",
+      "type": "object",
+      "properties": {
+        "betDocId": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "betId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerAuthUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberUid": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 20,
+          "pattern": "^[0-9]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["30s", "1m", "3m", "5m"]
+        },
+        "periodNumber": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 32,
+          "pattern": "^[0-9]+$"
+        },
+        "betType": {
+          "type": "string",
+          "enum": ["color", "number", "size"]
+        },
+        "betValue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "amount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Won", "Lost"]
+        },
+        "resultNumber": {
+          "type": "number"
+        },
+        "payout": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "settledAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "betDocId",
+        "betId",
+        "ownerAuthUid",
+        "memberUid",
+        "mode",
+        "periodNumber",
+        "betType",
+        "betValue",
+        "amount",
+        "status",
+        "resultNumber",
+        "payout",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -610,6 +749,14 @@
     "/wingoOverrides/{overrideId}": {
       "schema": { "$ref": "#/entities/WingoOverride" },
       "description": "Admin Win Go period outcome overrides protected until revealAfter."
+    },
+    "/userPresence/{userId}": {
+      "schema": { "$ref": "#/entities/UserPresence" },
+      "description": "Member live online heartbeat and active screen tracking for Admin Panel."
+    },
+    "/wingoLiveBets/{betDocId}": {
+      "schema": { "$ref": "#/entities/WingoLiveBet" },
+      "description": "Non-PII live Win Go bet feed for Admin Panel per-period stake breakdown."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserNode" },

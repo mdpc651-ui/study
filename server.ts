@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import dotenv from 'dotenv';
@@ -23,6 +24,7 @@ const WITHDRAWS_FILE = path.join(DATA_DIR, 'withdrawals.json');
 const WINGO_BETS_FILE = path.join(DATA_DIR, 'wingo-bets.json');
 const WINGO_OUTCOMES_FILE = path.join(DATA_DIR, 'wingo-outcomes.json');
 const SITE_CONFIG_FILE = path.join(DATA_DIR, 'site-config.json');
+const PRESENCE_FILE = path.join(DATA_DIR, 'presence.json');
 const SECRET_FILE = path.join(DATA_DIR, '.session-secret');
 const ADMIN_EMAIL = 'mdpc651@gmail.com';
 const MAX_SAVED_WITHDRAW_ACCOUNTS = 2;
@@ -94,6 +96,9 @@ function ensureDataDir(): void {
       'utf8'
     );
   }
+  if (!fs.existsSync(PRESENCE_FILE)) {
+    fs.writeFileSync(PRESENCE_FILE, JSON.stringify({ users: {} }, null, 2), 'utf8');
+  }
 }
 
 function getSessionSecret(): string {
@@ -140,6 +145,7 @@ interface StoredDepositOrder {
   amount: number;
   status: 'Pending' | 'Submitted' | 'Complete' | 'Failed';
   trxId: string | null;
+  adminNote?: string;
   createdAt: string;
 }
 
@@ -228,10 +234,12 @@ interface StoredWithdrawalOrder {
   category: 'e-wallet' | 'usdt';
   channel: 'BKASH' | 'NAGAD' | 'USDT-TRC20';
   fullName: string;
+  accountNumber?: string;
   maskedAccount: string;
   amount: number;
   receivedAmount: number;
   status: 'Processing' | 'Complete' | 'Failed';
+  adminNote?: string;
   createdAt: string;
 }
 
@@ -438,7 +446,7 @@ async function startServer(): Promise<void> {
     const origin = req.headers.origin;
     if (origin) {
       res.setHeader('Access-Control-Allow-Origin', origin === 'null' ? '*' : origin);
-      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
     }
     if (req.method === 'OPTIONS') {
@@ -460,6 +468,123 @@ async function startServer(): Promise<void> {
     firebaseProjectMeta = JSON.parse(rawCfg) as FirebaseAppletConfigFile;
   } catch {
     firebaseProjectMeta = {};
+  }
+
+  let firebaseCertCache: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+  async function getFirebasePublicCerts(): Promise<Record<string, string>> {
+    const now = Date.now();
+    if (firebaseCertCache && now < firebaseCertCache.expiresAt) {
+      return firebaseCertCache.certs;
+    }
+    const resp = await fetch(
+      'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com',
+      { signal: AbortSignal.timeout(4000) }
+    );
+    if (!resp.ok) {
+      throw new Error('Failed to fetch Firebase public certificates.');
+    }
+    const certs = (await resp.json()) as Record<string, string>;
+    const ccHeader = resp.headers.get('cache-control') || '';
+    const maxAgeMatch = ccHeader.match(/max-age=(\d+)/i);
+    const maxAgeSec = maxAgeMatch ? Math.min(21600, Math.max(60, Number(maxAgeMatch[1]))) : 3600;
+    firebaseCertCache = { certs, expiresAt: now + maxAgeSec * 1000 };
+    return certs;
+  }
+
+  async function verifyFirebaseAdminIdToken(idToken: string): Promise<{ email: string; uid: string } | null> {
+    const projectId = firebaseProjectMeta.projectId;
+    if (!projectId) return null;
+    const parts = idToken.split('.');
+    if (parts.length !== 3) return null;
+    try {
+      const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as {
+        alg?: string;
+        kid?: string;
+      };
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+        aud?: string;
+        iss?: string;
+        sub?: string;
+        exp?: number;
+        iat?: number;
+        email?: string;
+        email_verified?: boolean;
+      };
+      if (header.alg !== 'RS256' || !header.kid) return null;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (
+        payload.aud !== projectId ||
+        payload.iss !== `https://securetoken.google.com/${projectId}` ||
+        typeof payload.sub !== 'string' ||
+        !payload.sub ||
+        typeof payload.exp !== 'number' ||
+        payload.exp <= nowSec ||
+        typeof payload.iat !== 'number' ||
+        payload.iat > nowSec + 300
+      ) {
+        return null;
+      }
+      if (
+        typeof payload.email !== 'string' ||
+        payload.email.toLowerCase() !== ADMIN_EMAIL ||
+        payload.email_verified !== true
+      ) {
+        return null;
+      }
+      let certs = await getFirebasePublicCerts();
+      let cert = certs[header.kid];
+      if (!cert) {
+        firebaseCertCache = null;
+        certs = await getFirebasePublicCerts();
+        cert = certs[header.kid];
+      }
+      if (!cert) return null;
+      const verifier = crypto.createVerify('RSA-SHA256');
+      verifier.update(`${parts[0]}.${parts[1]}`);
+      verifier.end();
+      const signature = Buffer.from(parts[2], 'base64url');
+      if (!verifier.verify(cert, signature)) return null;
+      return { email: payload.email.toLowerCase(), uid: payload.sub };
+    } catch {
+      return null;
+    }
+  }
+
+  async function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+    const header = req.headers.authorization;
+    if (!header || !header.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Admin authentication required.' });
+      return;
+    }
+    const token = header.slice(7).trim();
+    if (!token) {
+      res.status(401).json({ error: 'Admin authentication required.' });
+      return;
+    }
+
+    // 1. Check Express session token first
+    const expressPayload = verifyToken(token);
+    if (expressPayload) {
+      const users = readUsers();
+      const user = users.find((u) => u.id === expressPayload.sub);
+      if (user && user.email?.toLowerCase() === ADMIN_EMAIL) {
+        req.authUser = user;
+        next();
+        return;
+      }
+      res.status(403).json({ error: 'Admin access restricted to authorized administrator.' });
+      return;
+    }
+
+    // 2. Verify Firebase RS256 ID Token for mdpc651@gmail.com
+    const fbAdmin = await verifyFirebaseAdminIdToken(token);
+    if (fbAdmin) {
+      next();
+      return;
+    }
+
+    res.status(403).json({ error: 'Admin verification failed. Sign in with mdpc651@gmail.com.' });
   }
 
   function parseFirestoreRestFields(
@@ -530,6 +655,49 @@ async function startServer(): Promise<void> {
     return cachedSiteConfig;
   }
 
+  type PresenceScreen = 'home' | 'wingo' | 'deposit' | 'withdraw' | 'refer' | 'gift';
+
+  interface StoredPresenceEntry {
+    userId: string;
+    uid: string;
+    displayName: string;
+    currentScreen: PresenceScreen;
+    isOnline: boolean;
+    lastActiveAt: string;
+  }
+
+  function parsePresenceScreen(raw: unknown): PresenceScreen {
+    if (
+      raw === 'home' ||
+      raw === 'wingo' ||
+      raw === 'deposit' ||
+      raw === 'withdraw' ||
+      raw === 'refer' ||
+      raw === 'gift'
+    ) {
+      return raw;
+    }
+    return 'home';
+  }
+
+  function readPresenceMap(): Record<string, StoredPresenceEntry> {
+    ensureDataDir();
+    try {
+      const raw = fs.readFileSync(PRESENCE_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as { users?: Record<string, StoredPresenceEntry> };
+      return parsed.users && typeof parsed.users === 'object' ? parsed.users : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function writePresenceMap(usersMap: Record<string, StoredPresenceEntry>): void {
+    ensureDataDir();
+    const tmp = `${PRESENCE_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ users: usersMap }, null, 2), 'utf8');
+    fs.renameSync(tmp, PRESENCE_FILE);
+  }
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'zyro-bet-auth' });
   });
@@ -537,6 +705,45 @@ async function startServer(): Promise<void> {
   app.get('/api/site-config', async (_req: Request, res: Response) => {
     const config = await getServerSiteConfig(false);
     res.json({ config });
+  });
+
+  app.post('/api/presence/ping', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    const body = req.body as { currentScreen?: unknown };
+    const currentScreen = parsePresenceScreen(body?.currentScreen);
+    const map = readPresenceMap();
+    map[req.authUser.id] = {
+      userId: req.authUser.id,
+      uid: req.authUser.uid,
+      displayName: req.authUser.fullPhone || `Member ${req.authUser.uid.slice(-4)}`,
+      currentScreen,
+      isOnline: true,
+      lastActiveAt: new Date().toISOString(),
+    };
+    writePresenceMap(map);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/presence/offline', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    const map = readPresenceMap();
+    const prev = map[req.authUser.id];
+    map[req.authUser.id] = {
+      userId: req.authUser.id,
+      uid: req.authUser.uid,
+      displayName: req.authUser.fullPhone || `Member ${req.authUser.uid.slice(-4)}`,
+      currentScreen: prev?.currentScreen || 'home',
+      isOnline: false,
+      lastActiveAt: new Date().toISOString(),
+    };
+    writePresenceMap(map);
+    res.json({ ok: true });
   });
 
   app.post('/api/auth/register', async (req, res) => {
@@ -574,6 +781,11 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    const siteCfg = await getServerSiteConfig();
+    if (siteCfg.maintenanceMode) {
+      res.status(503).json({ error: siteCfg.maintenanceMessage });
+      return;
+    }
     const users = readUsers();
     const exists = users.some((u) => u.fullPhone === normalized.fullPhone);
     if (exists) {
@@ -581,7 +793,6 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const siteCfg = await getServerSiteConfig();
     const { hash, salt } = hashPassword(password);
     const now = new Date().toISOString();
     const newUser: StoredUser = {
@@ -832,6 +1043,10 @@ async function startServer(): Promise<void> {
       return;
     }
     const siteCfg = await getServerSiteConfig();
+    if (siteCfg.maintenanceMode) {
+      res.status(503).json({ error: siteCfg.maintenanceMessage });
+      return;
+    }
     const methodEnabled = method === 'bKash' ? siteCfg.bkashEnabled : siteCfg.nagadEnabled;
     if (!methodEnabled) {
       res.status(403).json({ error: `${method} deposit is temporarily unavailable.` });
@@ -871,13 +1086,18 @@ async function startServer(): Promise<void> {
     res.status(201).json({ deposit: order });
   });
 
-  app.post('/api/deposits/:orderNumber/receipt', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/deposits/:orderNumber/receipt', requireAuth, async (req: AuthenticatedRequest, res) => {
     if (!req.authUser) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
     }
     if (req.authUser.isBanned) {
       res.status(403).json({ error: 'Your account has been suspended by admin.' });
+      return;
+    }
+    const siteCfg = await getServerSiteConfig();
+    if (siteCfg.maintenanceMode) {
+      res.status(503).json({ error: siteCfg.maintenanceMessage });
       return;
     }
     const orderNumber = String(req.params.orderNumber || '').trim();
@@ -901,21 +1121,35 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    const autoApproved = Boolean(siteCfg.autoDepositEnabled);
     target.trxId = trxId;
-    target.status = 'Submitted';
+    target.status = autoApproved ? 'Complete' : 'Submitted';
     writeDeposits(deposits);
 
-    // Every deposit adds 1x turnover to needToBet
+    // Every deposit adds 1x turnover to needToBet; if auto-deposit is ON, credit wallet immediately
     const users = readUsers();
     const targetUser = users.find((u) => u.id === req.authUser?.id);
     let nextNeedToBet = typeof req.authUser.needToBet === 'number' ? req.authUser.needToBet : 0;
+    let nextBalance = typeof req.authUser.balance === 'number' ? req.authUser.balance : 0;
     if (targetUser) {
       nextNeedToBet = Number(((Number(targetUser.needToBet) || 0) + target.amount).toFixed(2));
       targetUser.needToBet = nextNeedToBet;
+      if (autoApproved) {
+        nextBalance = Math.min(
+          100000000,
+          Number(((Number(targetUser.balance) || 0) + target.amount).toFixed(2))
+        );
+        targetUser.balance = nextBalance;
+      }
       writeUsers(users);
     }
 
-    res.json({ deposit: target, needToBet: nextNeedToBet });
+    res.json({
+      deposit: target,
+      needToBet: nextNeedToBet,
+      ...(autoApproved ? { balance: nextBalance } : {}),
+      autoApproved,
+    });
   });
 
   app.get('/api/referrals', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -1130,13 +1364,18 @@ async function startServer(): Promise<void> {
     res.json({ history });
   });
 
-  app.post('/api/gifts/redeem', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/gifts/redeem', requireAuth, async (req: AuthenticatedRequest, res) => {
     if (!req.authUser) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
     }
     if (req.authUser.isBanned) {
       res.status(403).json({ error: 'Your account has been suspended by admin.' });
+      return;
+    }
+    const siteCfg = await getServerSiteConfig();
+    if (siteCfg.maintenanceMode) {
+      res.status(503).json({ error: siteCfg.maintenanceMessage });
       return;
     }
 
@@ -1436,6 +1675,10 @@ async function startServer(): Promise<void> {
     }
 
     const siteCfg = await getServerSiteConfig();
+    if (siteCfg.maintenanceMode) {
+      res.status(503).json({ error: siteCfg.maintenanceMessage });
+      return;
+    }
     if (!siteCfg.withdrawEnabled) {
       res.status(403).json({ error: 'Withdrawals are temporarily paused by admin.' });
       return;
@@ -1505,6 +1748,7 @@ async function startServer(): Promise<void> {
       category: account.category,
       channel: account.channel,
       fullName: account.fullName,
+      accountNumber: account.accountNumber,
       maskedAccount: account.maskedAccount,
       amount: cleanAmount,
       receivedAmount: cleanAmount,
@@ -1531,6 +1775,7 @@ async function startServer(): Promise<void> {
   interface StoredWingoBet {
     betId: string;
     userId: string;
+    memberUid?: string;
     mode: ServerWingoMode;
     periodNumber: string;
     slotGlobalIndex: number;
@@ -1596,6 +1841,7 @@ async function startServer(): Promise<void> {
   interface WingoOutcomesStore {
     lockedOutcomes: Record<string, number>;
     periodBets: Record<string, StoredPeriodBetEntry[]>;
+    pendingOverrides?: Record<string, number>;
   }
 
   function readWingoOutcomesStore(): WingoOutcomesStore {
@@ -1610,9 +1856,13 @@ async function startServer(): Promise<void> {
             : {},
         periodBets:
           parsed.periodBets && typeof parsed.periodBets === 'object' ? parsed.periodBets : {},
+        pendingOverrides:
+          parsed.pendingOverrides && typeof parsed.pendingOverrides === 'object'
+            ? parsed.pendingOverrides
+            : {},
       };
     } catch {
-      return { lockedOutcomes: {}, periodBets: {} };
+      return { lockedOutcomes: {}, periodBets: {}, pendingOverrides: {} };
     }
   }
 
@@ -1625,6 +1875,10 @@ async function startServer(): Promise<void> {
     const betEntries = Object.entries(store.periodBets);
     if (betEntries.length > 1000) {
       store.periodBets = Object.fromEntries(betEntries.slice(-750));
+    }
+    const overrideEntries = Object.entries(store.pendingOverrides || {});
+    if (overrideEntries.length > 200) {
+      store.pendingOverrides = Object.fromEntries(overrideEntries.slice(-150));
     }
     const tmp = `${WINGO_OUTCOMES_FILE}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
@@ -1832,8 +2086,17 @@ async function startServer(): Promise<void> {
       return formatWingoOutcomeObject(mode, slotGlobalIndex, periodNumber, outcomesStore.lockedOutcomes[key]);
     }
 
-    // Check admin override once period ends
+    // Check admin override once period ends (local pendingOverrides first, then Firestore)
     if (nowMs >= endTimeMs) {
+      const localOverride = outcomesStore.pendingOverrides?.[key];
+      if (typeof localOverride === 'number' && Number.isInteger(localOverride) && localOverride >= 0 && localOverride <= 9) {
+        outcomesStore.lockedOutcomes[key] = localOverride;
+        if (outcomesStore.pendingOverrides) {
+          delete outcomesStore.pendingOverrides[key];
+        }
+        writeWingoOutcomesStore(outcomesStore);
+        return formatWingoOutcomeObject(mode, slotGlobalIndex, periodNumber, localOverride);
+      }
       const overrideNum = await fetchWingoAdminOverride(mode, periodNumber, nowMs);
       if (overrideNum !== null) {
         outcomesStore.lockedOutcomes[key] = overrideNum;
@@ -2089,7 +2352,12 @@ async function startServer(): Promise<void> {
   });
 
   // Register active Firebase bet for 45% win rate synchronization before round closes
-  app.post('/api/wingo/register-period-bet', (req: Request, res: Response) => {
+  app.post('/api/wingo/register-period-bet', async (req: Request, res: Response) => {
+    const siteCfg = await getServerSiteConfig();
+    if (siteCfg.maintenanceMode) {
+      res.status(503).json({ error: siteCfg.maintenanceMessage });
+      return;
+    }
     const body = req.body as {
       betId?: unknown;
       userId?: unknown;
@@ -2235,6 +2503,10 @@ async function startServer(): Promise<void> {
     }
 
     const siteCfg = await getServerSiteConfig();
+    if (siteCfg.maintenanceMode) {
+      res.status(503).json({ error: siteCfg.maintenanceMessage });
+      return;
+    }
     if (!siteCfg.wingoEnabled) {
       res.status(403).json({ error: 'Win Go trading is temporarily paused by admin.' });
       return;
@@ -2329,6 +2601,7 @@ async function startServer(): Promise<void> {
     const newBet: StoredWingoBet = {
       betId,
       userId: targetUser.id,
+      memberUid: targetUser.uid,
       mode,
       periodNumber: activePeriodNumber,
       slotGlobalIndex: currentSlot,
@@ -2639,10 +2912,344 @@ Never invent fake transaction confirmations, manual balance edits, fake live gam
     }
   });
 
+  // =========================================================================
+  // Admin Panel Control Endpoints (Protected by requireAdmin)
+  // =========================================================================
+  app.get('/api/admin/overview', requireAdmin, async (_req: Request, res: Response) => {
+    const siteCfg = await getServerSiteConfig(true);
+    const users = readUsers().map(sanitizeUser);
+    const deposits = [...readDeposits()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const withdrawStore = readWithdrawStore();
+    const accountLookup = new Map<string, string>();
+    for (const acc of withdrawStore.accounts) {
+      accountLookup.set(`${acc.userId}:${acc.id}`, acc.accountNumber);
+    }
+    const withdrawals = withdrawStore.withdrawals
+      .map((w) => ({
+        ...w,
+        accountNumber: w.accountNumber || accountLookup.get(`${w.userId}:${w.accountId}`),
+      }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const giftStore = readGifts();
+    const giftCodes = [...giftStore.codes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const presenceMap = readPresenceMap();
+    const presence = Object.values(presenceMap).sort((a, b) =>
+      b.lastActiveAt.localeCompare(a.lastActiveAt)
+    );
+    const wingoBets = [...readWingoBets()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const outcomesStore = readWingoOutcomesStore();
+
+    res.json({
+      siteConfig: siteCfg,
+      users,
+      deposits,
+      withdrawals,
+      giftCodes,
+      presence,
+      wingoBets: wingoBets.slice(0, 300),
+      periodBets: outcomesStore.periodBets,
+      pendingOverrides: outcomesStore.pendingOverrides || {},
+    });
+  });
+
+  app.put('/api/admin/site-config', requireAdmin, (req: Request, res: Response) => {
+    const body = (req.body || {}) as Partial<Record<keyof SiteConfig, unknown>>;
+    const normalized = normalizeSiteConfig(body);
+    ensureDataDir();
+    const tmp = `${SITE_CONFIG_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), 'utf8');
+    fs.renameSync(tmp, SITE_CONFIG_FILE);
+    cachedSiteConfig = normalized;
+    siteConfigFetchedAt = Date.now();
+    res.json({ config: normalized });
+  });
+
+  app.post('/api/admin/deposits/:orderNumber/decision', requireAdmin, (req: Request, res: Response) => {
+    const orderNumber = String(req.params.orderNumber || '').trim();
+    const body = req.body as { status?: unknown; adminNote?: unknown };
+    const status = body.status === 'Complete' ? 'Complete' : body.status === 'Failed' ? 'Failed' : null;
+    if (!status) {
+      res.status(400).json({ error: 'Decision status must be Complete or Failed.' });
+      return;
+    }
+    const adminNote =
+      typeof body.adminNote === 'string' && body.adminNote.trim()
+        ? body.adminNote.trim().slice(0, 300)
+        : undefined;
+
+    const deposits = readDeposits();
+    const target = deposits.find((d) => d.orderNumber === orderNumber);
+    if (!target) {
+      res.status(404).json({ error: 'Deposit order not found.' });
+      return;
+    }
+    if (target.status === 'Complete' || target.status === 'Failed') {
+      res.status(409).json({ error: `Deposit order is already marked as ${target.status}.` });
+      return;
+    }
+
+    target.status = status;
+    if (adminNote) target.adminNote = adminNote;
+    writeDeposits(deposits);
+
+    let updatedUser: PublicUser | null = null;
+    if (status === 'Complete') {
+      const users = readUsers();
+      const user = users.find((u) => u.id === target.userId);
+      if (user) {
+        user.balance = Number(((Number(user.balance) || 0) + target.amount).toFixed(2));
+        writeUsers(users);
+        updatedUser = sanitizeUser(user);
+      }
+    }
+
+    res.json({ deposit: target, user: updatedUser });
+  });
+
+  app.post('/api/admin/withdrawals/:orderNumber/decision', requireAdmin, (req: Request, res: Response) => {
+    const orderNumber = String(req.params.orderNumber || '').trim();
+    const body = req.body as { status?: unknown; adminNote?: unknown };
+    const status = body.status === 'Complete' ? 'Complete' : body.status === 'Failed' ? 'Failed' : null;
+    if (!status) {
+      res.status(400).json({ error: 'Decision status must be Complete or Failed.' });
+      return;
+    }
+    const adminNote =
+      typeof body.adminNote === 'string' && body.adminNote.trim()
+        ? body.adminNote.trim().slice(0, 300)
+        : undefined;
+
+    const store = readWithdrawStore();
+    const target = store.withdrawals.find((w) => w.orderNumber === orderNumber);
+    if (!target) {
+      res.status(404).json({ error: 'Withdrawal order not found.' });
+      return;
+    }
+    if (target.status !== 'Processing') {
+      res.status(409).json({ error: `Withdrawal order is already ${target.status}.` });
+      return;
+    }
+
+    target.status = status;
+    if (adminNote) target.adminNote = adminNote;
+    writeWithdrawStore(store);
+
+    let updatedUser: PublicUser | null = null;
+    if (status === 'Failed') {
+      const users = readUsers();
+      const user = users.find((u) => u.id === target.userId);
+      if (user) {
+        user.balance = Number(((Number(user.balance) || 0) + target.amount).toFixed(2));
+        writeUsers(users);
+        updatedUser = sanitizeUser(user);
+      }
+    }
+
+    res.json({ withdrawal: target, user: updatedUser });
+  });
+
+  app.post('/api/admin/users/:id/balance', requireAdmin, (req: Request, res: Response) => {
+    const userId = String(req.params.id || '').trim();
+    const body = req.body as { delta?: unknown; setBalance?: unknown; needToBet?: unknown };
+    const users = readUsers();
+    const target = users.find((u) => u.id === userId || u.uid === userId);
+    if (!target) {
+      res.status(404).json({ error: 'Member account not found.' });
+      return;
+    }
+
+    if (typeof body.setBalance === 'number' && Number.isFinite(body.setBalance)) {
+      if (body.setBalance < 0 || body.setBalance > 100000000) {
+        res.status(400).json({ error: 'Balance must be between 0 and 100,000,000.' });
+        return;
+      }
+      target.balance = Number(body.setBalance.toFixed(2));
+    } else if (typeof body.delta === 'number' && Number.isFinite(body.delta)) {
+      const next = Number(((Number(target.balance) || 0) + body.delta).toFixed(2));
+      if (next < 0 || next > 100000000) {
+        res.status(400).json({ error: 'Resulting balance must be between 0 and 100,000,000.' });
+        return;
+      }
+      target.balance = next;
+    }
+
+    if (typeof body.needToBet === 'number' && Number.isFinite(body.needToBet)) {
+      target.needToBet = Math.max(0, Math.min(100000000, Number(body.needToBet.toFixed(2))));
+    }
+
+    writeUsers(users);
+    res.json({ user: sanitizeUser(target) });
+  });
+
+  app.post('/api/admin/users/:id/ban', requireAdmin, (req: Request, res: Response) => {
+    const userId = String(req.params.id || '').trim();
+    const body = req.body as { isBanned?: unknown };
+    if (typeof body.isBanned !== 'boolean') {
+      res.status(400).json({ error: 'isBanned boolean is required.' });
+      return;
+    }
+    const users = readUsers();
+    const target = users.find((u) => u.id === userId || u.uid === userId);
+    if (!target) {
+      res.status(404).json({ error: 'Member account not found.' });
+      return;
+    }
+    target.isBanned = body.isBanned;
+    writeUsers(users);
+    res.json({ user: sanitizeUser(target) });
+  });
+
+  app.post('/api/admin/gift-codes', requireAdmin, (req: Request, res: Response) => {
+    const body = req.body as {
+      code?: unknown;
+      type?: unknown;
+      amount?: unknown;
+      minSpend?: unknown;
+      maxClaims?: unknown;
+      validDays?: unknown;
+    };
+    const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
+    if (!/^[A-Z0-9_\-]{4,32}$/.test(code)) {
+      res.status(400).json({ error: 'Gift code must be 4-32 letters, numbers, hyphens, or underscores.' });
+      return;
+    }
+    const type = body.type === 'coupon' ? 'coupon' : body.type === 'cash' ? 'cash' : null;
+    if (!type) {
+      res.status(400).json({ error: 'Gift type must be cash or coupon.' });
+      return;
+    }
+    const amount = Number(body.amount);
+    if (!Number.isFinite(amount) || amount < 1 || amount > 100000) {
+      res.status(400).json({ error: 'Amount must be between 1 and 100,000.' });
+      return;
+    }
+    const minSpend = type === 'coupon' ? Math.max(0, Number(body.minSpend) || 0) : 0;
+    const maxClaims = Math.floor(Number(body.maxClaims) || 100);
+    if (!Number.isFinite(maxClaims) || maxClaims < 1 || maxClaims > 1000000) {
+      res.status(400).json({ error: 'Max claims must be between 1 and 1,000,000.' });
+      return;
+    }
+    const validDays = Math.min(365, Math.max(1, Math.floor(Number(body.validDays) || 30)));
+
+    const store = readGifts();
+    if (store.codes.some((c) => c.code.toUpperCase() === code)) {
+      res.status(409).json({ error: 'A gift code with this code already exists.' });
+      return;
+    }
+    const now = Date.now();
+    const record: StoredGiftCode = {
+      code,
+      type,
+      amount: Number(amount.toFixed(2)),
+      minSpend: Number(minSpend.toFixed(2)),
+      maxClaims,
+      claimedCount: 0,
+      isActive: true,
+      expiresAt: new Date(now + validDays * 24 * 60 * 60 * 1000).toISOString(),
+      createdAt: new Date(now).toISOString(),
+    };
+    store.codes.unshift(record);
+    writeGifts(store);
+    res.status(201).json({ giftCode: record });
+  });
+
+  app.patch('/api/admin/gift-codes/:code', requireAdmin, (req: Request, res: Response) => {
+    const code = String(req.params.code || '').trim().toUpperCase();
+    const body = req.body as { isActive?: unknown };
+    if (typeof body.isActive !== 'boolean') {
+      res.status(400).json({ error: 'isActive boolean is required.' });
+      return;
+    }
+    const store = readGifts();
+    const target = store.codes.find((c) => c.code.toUpperCase() === code);
+    if (!target) {
+      res.status(404).json({ error: 'Gift code not found.' });
+      return;
+    }
+    target.isActive = body.isActive;
+    writeGifts(store);
+    res.json({ giftCode: target });
+  });
+
+  app.post('/api/admin/wingo/override', requireAdmin, (req: Request, res: Response) => {
+    const body = req.body as { mode?: unknown; periodNumber?: unknown; number?: unknown };
+    const mode = parseWingoMode(body.mode);
+    const periodNumber = typeof body.periodNumber === 'string' ? body.periodNumber.trim() : '';
+    const num = Number(body.number);
+    if (!/^[0-9]{10,32}$/.test(periodNumber) || !Number.isInteger(num) || num < 0 || num > 9) {
+      res.status(400).json({ error: 'Invalid mode, periodNumber, or result digit (0-9).' });
+      return;
+    }
+    const store = readWingoOutcomesStore();
+    const key = `${mode}:${periodNumber}`;
+    if (!store.pendingOverrides) store.pendingOverrides = {};
+    store.pendingOverrides[key] = num;
+    writeWingoOutcomesStore(store);
+    wingoOverrideCache.delete(`${mode}_${periodNumber}`);
+    res.json({ override: { mode, periodNumber, number: num } });
+  });
+
+  app.delete('/api/admin/wingo/override/:mode/:periodNumber', requireAdmin, (req: Request, res: Response) => {
+    const mode = parseWingoMode(req.params.mode);
+    const periodNumber = String(req.params.periodNumber || '').trim();
+    const store = readWingoOutcomesStore();
+    const key = `${mode}:${periodNumber}`;
+    if (store.pendingOverrides && key in store.pendingOverrides) {
+      delete store.pendingOverrides[key];
+      writeWingoOutcomesStore(store);
+    }
+    wingoOverrideCache.delete(`${mode}_${periodNumber}`);
+    res.json({ ok: true });
+  });
+
+  app.get('/download/app-debug.apk', (_req, res) => {
+    const apkPath = path.join(ROOT_DIR, 'APK_DOWNLOAD', 'app-debug.apk');
+    if (!fs.existsSync(apkPath)) {
+      res.status(404).json({ error: 'APK file not available.' });
+      return;
+    }
+    res.download(apkPath, 'zyrobet-debug.apk');
+  });
+
+  app.get('/download/index.html', (_req, res) => {
+    const singleHtmlPath = path.join(ROOT_DIR, 'zyrobet-single.html');
+    if (!fs.existsSync(singleHtmlPath)) {
+      res.status(404).json({ error: 'Single HTML build not available.' });
+      return;
+    }
+    res.download(singleHtmlPath, 'index.html');
+  });
+
+  app.get('/download/admin.html', (_req, res) => {
+    const adminHtmlPath = path.join(ROOT_DIR, 'zyrobet-admin.html');
+    if (!fs.existsSync(adminHtmlPath)) {
+      res.status(404).json({ error: 'Admin HTML build not available.' });
+      return;
+    }
+    res.download(adminHtmlPath, 'admin.html');
+  });
+
+  app.get('/api/single-html', (_req, res) => {
+    const singleHtmlPath = path.join(ROOT_DIR, 'zyrobet-single.html');
+    if (!fs.existsSync(singleHtmlPath)) {
+      res.status(404).json({ error: 'Single HTML build not available.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(singleHtmlPath);
+  });
+
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -2654,7 +3261,7 @@ Never invent fake transaction confirmations, manual balance edits, fake live gam
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`ZYRO BET server running on http://0.0.0.0:${PORT}`);
   });
 }

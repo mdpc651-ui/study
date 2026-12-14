@@ -1,39 +1,79 @@
 import { useState, useEffect, useCallback } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { ShieldCheck, Smartphone, KeyRound } from 'lucide-react';
+import { ShieldCheck, Smartphone, KeyRound, LogOut, Wrench, Send } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { AuthView, Language, UserProfile } from './types/auth';
 import { TRANSLATIONS } from './i18n/translations';
 import { AuthScreen } from './components/AuthScreen';
 import { DashboardScreen } from './components/DashboardScreen';
+import { AppDownloadScreen } from './components/AppDownloadScreen';
+import { AdminAppDownloadScreen } from './components/AdminAppDownloadScreen';
+import { AdminPanelScreen } from './components/AdminPanelScreen';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { SupportWidget } from './components/SupportWidget';
 import { ZyroLogo } from './components/ZyroLogo';
 import { auth } from './firebase';
 import {
   ensureFirestoreUserProfile,
   subscribeFirestorePrivateInfo,
+  subscribeFirestoreUserNode,
+  upsertFirestoreUserPresence,
+  type ActiveUserScreen,
 } from './services/firestoreService';
+import { useSiteConfig } from './services/siteConfigService';
 
 const TOKEN_KEY = 'zyro_bet_session_token';
 
 function parseHashView(): AuthView {
   const hash = window.location.hash.toLowerCase();
+  if (hash.startsWith('#/admin-app')) return 'admin-download';
+  if (hash.startsWith('#/admin')) return 'admin';
+  if (hash.startsWith('#/download')) return 'download';
   if (hash.startsWith('#/register')) return 'register';
   if (hash.startsWith('#/dashboard')) return 'dashboard';
   const pathname = window.location.pathname.toLowerCase();
   const params = new URLSearchParams(window.location.search);
+  if (pathname === '/admin-app') {
+    return 'admin-download';
+  }
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    return 'admin';
+  }
+  if (pathname === '/download') {
+    return 'download';
+  }
+  if (
+    (window as { __ZYRO_ADMIN_APP__?: boolean }).__ZYRO_ADMIN_APP__ === true ||
+    params.get('app') === 'admin'
+  ) {
+    return 'admin';
+  }
   if (pathname === '/register' || params.get('invitationCode') || params.get('invite')) {
     return 'register';
   }
   return 'login';
 }
 
+function getSafeExternalUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid url
+  }
+  return null;
+}
+
 export default function App() {
+  const siteConfig = useSiteConfig();
   const [lang, setLang] = useState<Language>('en');
   const [view, setView] = useState<AuthView>(parseHashView);
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
   const [user, setUser] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState<boolean>(true);
+  const [activeScreen, setActiveScreen] = useState<ActiveUserScreen>('home');
 
   const t = TRANSLATIONS[lang];
 
@@ -74,12 +114,15 @@ export default function App() {
     if (token === 'firebase') {
       const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
         if (cancelled) return;
+        const currentView = parseHashView();
         if (!fbUser) {
           localStorage.removeItem(TOKEN_KEY);
           setToken(null);
           setUser(null);
-          setView('login');
-          syncHash('login');
+          if (currentView !== 'admin' && currentView !== 'download' && currentView !== 'admin-download') {
+            setView('login');
+            syncHash('login');
+          }
           setBooting(false);
           return;
         }
@@ -88,8 +131,10 @@ export default function App() {
           const { profile } = await ensureFirestoreUserProfile(fbUser, inviteParam);
           if (!cancelled) {
             setUser((prev) => prev || profile);
-            setView('dashboard');
-            syncHash('dashboard');
+            if (currentView !== 'download' && currentView !== 'admin' && currentView !== 'admin-download') {
+              setView('dashboard');
+              syncHash('dashboard');
+            }
           }
         } catch {
           // handled by ErrorBoundary or surfaced in UI
@@ -104,9 +149,10 @@ export default function App() {
     }
 
     async function verifySession() {
+      const currentView = parseHashView();
       if (!token) {
         if (!cancelled) {
-          if (parseHashView() === 'dashboard') {
+          if (currentView === 'dashboard') {
             setView('login');
             window.location.hash = '#/login';
           }
@@ -123,15 +169,19 @@ export default function App() {
           if (!cancelled) {
             setToken(null);
             setUser(null);
-            setView('login');
-            window.location.hash = '#/login';
+            if (currentView !== 'download' && currentView !== 'admin' && currentView !== 'admin-download') {
+              setView('login');
+              window.location.hash = '#/login';
+            }
           }
         } else {
           const data = (await res.json()) as { user: UserProfile };
           if (!cancelled) {
             setUser(data.user);
-            setView('dashboard');
-            window.location.hash = '#/dashboard';
+            if (currentView !== 'download' && currentView !== 'admin' && currentView !== 'admin-download') {
+              setView('dashboard');
+              window.location.hash = '#/dashboard';
+            }
           }
         }
       } catch {
@@ -146,12 +196,12 @@ export default function App() {
     };
   }, [token]);
 
-  // Attach live Firestore private info listener only when Firebase auth is ready and signed in
+  // Attach live Firestore private info + userNode listeners only when Firebase auth is ready and signed in
   useEffect(() => {
     if (token !== 'firebase' || !user?.id || auth.currentUser?.uid !== user.id) {
       return;
     }
-    const unsub = subscribeFirestorePrivateInfo(user.id, (patch) => {
+    const unsubPriv = subscribeFirestorePrivateInfo(user.id, (patch) => {
       setUser((prev) =>
         prev
           ? {
@@ -164,8 +214,72 @@ export default function App() {
           : prev
       );
     });
-    return () => unsub();
+    const unsubNode = subscribeFirestoreUserNode(user.id, (patch) => {
+      setUser((prev) => (prev ? { ...prev, isBanned: patch.isBanned } : prev));
+    });
+    return () => {
+      unsubPriv();
+      unsubNode();
+    };
   }, [token, user?.id]);
+
+  // Periodic Express session sync every 20s so Admin balance/ban edits reflect live without page reload
+  useEffect(() => {
+    if (!token || token === 'firebase' || !user?.id) return;
+    const syncExpressProfile = async () => {
+      if (document.visibilityState === 'hidden') return;
+      try {
+        const res = await fetch('/api/auth/me', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { user?: UserProfile };
+          if (data.user) setUser(data.user);
+        }
+      } catch {
+        // ignore transient offline errors
+      }
+    };
+    const timer = window.setInterval(() => void syncExpressProfile(), 20000);
+    return () => window.clearInterval(timer);
+  }, [token, user?.id]);
+
+  // Live Active User Presence heartbeat (every 25s & on screen switches) for Admin Panel monitoring
+  useEffect(() => {
+    if (!user?.id || !token || siteConfig.maintenanceMode) return;
+
+    const sendHeartbeat = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (token === 'firebase' && auth.currentUser?.uid === user.id) {
+        void upsertFirestoreUserPresence(user.id, {
+          uid: user.uid,
+          displayName: user.fullPhone || `Member ${user.uid.slice(-4)}`,
+          currentScreen: activeScreen,
+          isOnline: true,
+        });
+      } else if (token !== 'firebase') {
+        void fetch('/api/presence/ping', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ currentScreen: activeScreen }),
+        }).catch(() => undefined);
+      }
+    };
+
+    sendHeartbeat();
+    const timer = window.setInterval(sendHeartbeat, 25000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') sendHeartbeat();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [activeScreen, siteConfig.maintenanceMode, token, user?.fullPhone, user?.id, user?.uid]);
 
   const handleAuthenticated = (newToken: string, profile: UserProfile, _signupBonus?: number) => {
     localStorage.setItem(TOKEN_KEY, newToken);
@@ -187,6 +301,21 @@ export default function App() {
   );
 
   const handleLogout = async () => {
+    if (user?.id) {
+      if (token === 'firebase' && auth.currentUser?.uid === user.id) {
+        await upsertFirestoreUserPresence(user.id, {
+          uid: user.uid,
+          displayName: user.fullPhone || `Member ${user.uid.slice(-4)}`,
+          currentScreen: activeScreen,
+          isOnline: false,
+        });
+      } else if (token && token !== 'firebase') {
+        await fetch('/api/presence/offline', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => undefined);
+      }
+    }
     localStorage.removeItem(TOKEN_KEY);
     if (auth.currentUser) {
       try {
@@ -215,11 +344,71 @@ export default function App() {
     );
   }
 
+  if (siteConfig.maintenanceMode && view !== 'admin') {
+    const safeTelegramUrl = getSafeExternalUrl(siteConfig.telegramUrl);
+    return (
+      <div className="min-h-screen w-full bg-[#F7F8FF] flex items-center justify-center p-5">
+        <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl text-center space-y-4 border border-amber-100">
+          <ZyroLogo variant="brand" size="lg" className="mx-auto" />
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center">
+            <Wrench className="w-6 h-6 text-[#D97706]" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="font-display text-lg font-bold text-[#1E2330]">
+              সাইট সাময়িকভাবে বন্ধ আছে
+            </h2>
+            <p className="text-xs text-[#5A6070] leading-relaxed">
+              {siteConfig.maintenanceMessage}
+            </p>
+          </div>
+
+          {safeTelegramUrl && (
+            <a
+              href={safeTelegramUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full h-10 rounded-xl bg-[#0088CC] text-white font-semibold text-xs flex items-center justify-center gap-1.5 hover:brightness-95 transition-all"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>অফিসিয়াল টেলিগ্রাম সাপোর্ট</span>
+            </a>
+          )}
+
+          {user && (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full h-10 rounded-xl bg-[#1E2330] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Log out</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const isAdminView = view === 'admin';
+  const isAdminDownload = view === 'admin-download';
+  const isDownload = view === 'download';
   const isDashboard = view === 'dashboard' && Boolean(user && token);
 
   return (
     <>
-      {isDashboard && user && token ? (
+      {isAdminView ? (
+        <AdminPanelScreen
+          onBackToSite={() => navigate(user && token ? 'dashboard' : 'login')}
+          onOpenAdminAppDownload={() => navigate('admin-download')}
+        />
+      ) : isAdminDownload ? (
+        <AdminAppDownloadScreen onNavigate={navigate} />
+      ) : isDownload ? (
+        <AppDownloadScreen
+          isAuthenticated={Boolean(user && token)}
+          onNavigate={navigate}
+        />
+      ) : isDashboard && user && token ? (
         <motion.div
           key="dashboard-view"
           initial={{ opacity: 0 }}
@@ -234,6 +423,7 @@ export default function App() {
             onToggleLang={toggleLanguage}
             onUserUpdated={handleUserUpdated}
             onLogout={handleLogout}
+            onScreenChange={setActiveScreen}
           />
         </motion.div>
       ) : (
@@ -332,7 +522,8 @@ export default function App() {
       </div>
     </div>
       )}
-      <SupportWidget user={user} hasBottomNav={isDashboard} />
+      {!isAdminView && !isAdminDownload && <SupportWidget user={user} hasBottomNav={isDashboard} />}
+      <OfflineIndicator />
     </>
   );
 }

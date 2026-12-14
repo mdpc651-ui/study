@@ -42,6 +42,12 @@ service cloud.firestore {
       );
     }
 
+    function isAutoDepositEnabled() {
+      return exists(/databases/$(database)/documents/appConfig/site) &&
+        'autoDepositEnabled' in get(/databases/$(database)/documents/appConfig/site).data &&
+        get(/databases/$(database)/documents/appConfig/site).data.autoDepositEnabled == true;
+    }
+
     // Validation Blueprints
     function isValidUserNode(data, userId) {
       return data.keys().hasAll([
@@ -309,6 +315,7 @@ service cloud.firestore {
         'category',
         'channel',
         'fullName',
+        'accountNumber',
         'maskedAccount',
         'amount',
         'receivedAmount',
@@ -325,6 +332,7 @@ service cloud.firestore {
       data.category in ['e-wallet', 'usdt'] &&
       data.channel in ['BKASH', 'NAGAD', 'USDT-TRC20'] &&
       data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+      (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() >= 6 && data.accountNumber.size() <= 64)) &&
       data.maskedAccount is string && data.maskedAccount.size() >= 4 && data.maskedAccount.size() <= 64 &&
       data.amount is number && data.amount >= 50 && data.amount <= 100000 &&
       data.receivedAmount is number && data.receivedAmount == data.amount &&
@@ -392,6 +400,7 @@ service cloud.firestore {
         'nagadMaxDeposit',
         'bkashMinDeposit',
         'bkashMaxDeposit',
+        'autoDepositEnabled',
         'minWithdraw',
         'maxWithdraw',
         'dailyWithdrawLimit',
@@ -416,6 +425,7 @@ service cloud.firestore {
         'nagadMaxDeposit',
         'bkashMinDeposit',
         'bkashMaxDeposit',
+        'autoDepositEnabled',
         'minWithdraw',
         'maxWithdraw',
         'dailyWithdrawLimit',
@@ -427,6 +437,7 @@ service cloud.firestore {
         'signupBonus',
         'announcementText',
         'telegramUrl',
+        'referralDomain',
         'maintenanceMode',
         'maintenanceMessage',
         'updatedAt'
@@ -439,6 +450,7 @@ service cloud.firestore {
       data.nagadMaxDeposit is number && data.nagadMaxDeposit >= data.nagadMinDeposit && data.nagadMaxDeposit <= 100000 &&
       data.bkashMinDeposit is number && data.bkashMinDeposit >= 10 && data.bkashMinDeposit <= 50000 &&
       data.bkashMaxDeposit is number && data.bkashMaxDeposit >= data.bkashMinDeposit && data.bkashMaxDeposit <= 100000 &&
+      data.autoDepositEnabled is bool &&
       data.minWithdraw is number && data.minWithdraw >= 50 && data.minWithdraw <= 25000 &&
       data.maxWithdraw is number && data.maxWithdraw >= data.minWithdraw && data.maxWithdraw <= 100000 &&
       data.dailyWithdrawLimit is number && data.dailyWithdrawLimit >= 1 && data.dailyWithdrawLimit <= 50 &&
@@ -450,6 +462,7 @@ service cloud.firestore {
       data.signupBonus is number && data.signupBonus >= 0 && data.signupBonus <= 10000 &&
       data.announcementText is string && data.announcementText.size() >= 1 && data.announcementText.size() <= 500 &&
       data.telegramUrl is string && data.telegramUrl.size() <= 300 &&
+      (!('referralDomain' in data) || (data.referralDomain is string && data.referralDomain.size() <= 200 && data.referralDomain.matches('^(|https?://[a-zA-Z0-9.-]+(:[0-9]+)?)$'))) &&
       data.maintenanceMode is bool &&
       data.maintenanceMessage is string && data.maintenanceMessage.size() >= 1 && data.maintenanceMessage.size() <= 500 &&
       data.updatedAt is timestamp;
@@ -476,6 +489,83 @@ service cloud.firestore {
       data.number is number && data.number >= 0 && data.number <= 9 && (data.number % 1) == 0 &&
       data.revealAfter is timestamp &&
       data.updatedAt is timestamp;
+    }
+
+    function isValidUserPresence(data, userId) {
+      return data.keys().hasAll([
+        'ownerAuthUid',
+        'uid',
+        'displayName',
+        'currentScreen',
+        'isOnline',
+        'lastActiveAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerAuthUid',
+        'uid',
+        'displayName',
+        'currentScreen',
+        'isOnline',
+        'lastActiveAt'
+      ]) &&
+      data.ownerAuthUid == userId &&
+      isValidId(data.ownerAuthUid) &&
+      data.uid is string && data.uid.size() >= 6 && data.uid.size() <= 20 && data.uid.matches('^[0-9]+$') &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64 &&
+      data.currentScreen in ['home', 'wingo', 'deposit', 'withdraw', 'refer', 'gift'] &&
+      data.isOnline is bool &&
+      data.lastActiveAt is timestamp;
+    }
+
+    function isValidWingoLiveBet(data, betDocId) {
+      return data.keys().hasAll([
+        'betDocId',
+        'betId',
+        'ownerAuthUid',
+        'memberUid',
+        'mode',
+        'periodNumber',
+        'betType',
+        'betValue',
+        'amount',
+        'status',
+        'resultNumber',
+        'payout',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'betDocId',
+        'betId',
+        'ownerAuthUid',
+        'memberUid',
+        'mode',
+        'periodNumber',
+        'betType',
+        'betValue',
+        'amount',
+        'status',
+        'resultNumber',
+        'payout',
+        'createdAt',
+        'settledAt'
+      ]) &&
+      data.betDocId == betDocId &&
+      isValidId(data.betDocId) &&
+      data.betDocId.size() >= 12 && data.betDocId.size() <= 128 &&
+      isValidId(data.betId) &&
+      data.betId.size() >= 8 && data.betId.size() <= 48 &&
+      isValidId(data.ownerAuthUid) &&
+      data.memberUid is string && data.memberUid.size() >= 6 && data.memberUid.size() <= 20 && data.memberUid.matches('^[0-9]+$') &&
+      data.mode in ['30s', '1m', '3m', '5m'] &&
+      data.periodNumber is string && data.periodNumber.size() >= 10 && data.periodNumber.size() <= 32 && data.periodNumber.matches('^[0-9]+$') &&
+      data.betType in ['color', 'number', 'size'] &&
+      data.betValue is string && data.betValue.size() >= 1 && data.betValue.size() <= 16 &&
+      data.amount is number && data.amount >= 1 && data.amount <= 500000 &&
+      data.status in ['Pending', 'Won', 'Lost'] &&
+      data.resultNumber is number && data.resultNumber >= -1 && data.resultNumber <= 9 &&
+      data.payout is number && data.payout >= 0 && data.payout <= data.amount * 9 &&
+      data.createdAt is timestamp &&
+      (!('settledAt' in data) || data.settledAt is timestamp);
     }
 
     // Connection check document (startup verification only)
@@ -511,6 +601,76 @@ service cloud.firestore {
     match /admins/{adminUid} {
       allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
       allow list, create, update, delete: if false;
+    }
+
+    // Real-time Member Online Heartbeat & Active Screen (Admin Panel live active users)
+    match /userPresence/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserPresence(incoming(), userId) &&
+        incoming().lastActiveAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(userId));
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserPresence(incoming(), userId) &&
+        incoming().ownerAuthUid == existing().ownerAuthUid &&
+        incoming().uid == existing().uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'currentScreen', 'isOnline', 'lastActiveAt']) &&
+        incoming().lastActiveAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // Unified Live Win Go Bet Feed (Non-PII live stakes per period & option for Admin Panel)
+    match /wingoLiveBets/{betDocId} {
+      allow get: if isSignedIn() && isValidId(betDocId) && (existing().ownerAuthUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerAuthUid == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(betDocId) &&
+        isValidWingoLiveBet(incoming(), betDocId) &&
+        incoming().ownerAuthUid == request.auth.uid &&
+        betDocId == (request.auth.uid + '_' + incoming().betId) &&
+        incoming().status == 'Pending' &&
+        incoming().resultNumber == -1 &&
+        incoming().payout == 0 &&
+        !('settledAt' in incoming()) &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wingoBets/$(incoming().betId));
+
+      allow update: if isSignedIn() &&
+        isValidId(betDocId) &&
+        isValidWingoLiveBet(incoming(), betDocId) &&
+        incoming().betDocId == existing().betDocId &&
+        incoming().betId == existing().betId &&
+        incoming().ownerAuthUid == existing().ownerAuthUid &&
+        incoming().memberUid == existing().memberUid &&
+        incoming().mode == existing().mode &&
+        incoming().periodNumber == existing().periodNumber &&
+        incoming().betType == existing().betType &&
+        incoming().betValue == existing().betValue &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() || (
+            existing().ownerAuthUid == request.auth.uid &&
+            existing().status == 'Pending' &&
+            incoming().status in ['Won', 'Lost'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resultNumber', 'payout', 'settledAt']) &&
+            incoming().resultNumber >= 0 && incoming().resultNumber <= 9 &&
+            'settledAt' in incoming() &&
+            incoming().settledAt == request.time &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wingoBets/$(incoming().betId)) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/wingoBets/$(incoming().betId)).data.status == incoming().status
+          )
+        );
+
+      allow delete: if false;
     }
 
     // Non-PII Member Node & Referral Lineage
@@ -603,7 +763,7 @@ service cloud.firestore {
               getAfter(/databases/$(database)/documents/users/$(userId)/giftRedemptions/$(incoming().lastGiftCode)).data.amount == get(/databases/$(database)/documents/giftCodes/$(incoming().lastGiftCode)).data.amount
             ) ||
             (
-              // Atomic Deposit Turnover Addition (Pillar 7)
+              // Atomic Deposit Turnover Addition (Manual Review Mode)
               isOwner(userId) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['needToBet', 'lastDepositOrder', 'updatedAt']) &&
               'lastDepositOrder' in incoming() &&
@@ -613,6 +773,24 @@ service cloud.firestore {
               get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.userId == userId &&
               get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.status == 'Pending' &&
               getAfter(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.status == 'Submitted' &&
+              (
+                (!('needToBet' in existing()) && isApproxEqual(incoming().needToBet, get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.amount)) ||
+                (('needToBet' in existing()) && isApproxEqual(incoming().needToBet, existing().needToBet + get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.amount))
+              )
+            ) ||
+            (
+              // Atomic Auto-Deposit Instant Balance Credit + Turnover Addition (Only when Admin enables autoDepositEnabled)
+              isOwner(userId) &&
+              isAutoDepositEnabled() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'needToBet', 'lastDepositOrder', 'updatedAt']) &&
+              'lastDepositOrder' in incoming() &&
+              'needToBet' in incoming() &&
+              isValidId(incoming().lastDepositOrder) &&
+              exists(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)) &&
+              get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.userId == userId &&
+              get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.status == 'Pending' &&
+              getAfter(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.status == 'Complete' &&
+              isApproxEqual(incoming().balance, existing().balance + get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.amount) &&
               (
                 (!('needToBet' in existing()) && isApproxEqual(incoming().needToBet, get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.amount)) ||
                 (('needToBet' in existing()) && isApproxEqual(incoming().needToBet, existing().needToBet + get(/databases/$(database)/documents/deposits/$(incoming().lastDepositOrder)).data.amount))
@@ -856,11 +1034,14 @@ service cloud.firestore {
           isAdmin() || (
             existing().userId == request.auth.uid &&
             existing().status == 'Pending' &&
-            incoming().status == 'Submitted' &&
             incoming().trxId.size() >= 4 &&
             incoming().diff(existing()).affectedKeys().hasOnly(['trxId', 'status', 'updatedAt']) &&
             existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/private/info) &&
-            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/private/info).data.lastDepositOrder == orderNumber
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/private/info).data.lastDepositOrder == orderNumber &&
+            (
+              incoming().status == 'Submitted' ||
+              (isAutoDepositEnabled() && incoming().status == 'Complete')
+            )
           )
         );
 
@@ -898,6 +1079,7 @@ service cloud.firestore {
         ) &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)/payoutAccounts/$(incoming().accountId)) &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)/payoutAccounts/$(incoming().accountId)).data.channel == incoming().channel &&
+        (!('accountNumber' in incoming()) || incoming().accountNumber == get(/databases/$(database)/documents/users/$(request.auth.uid)/payoutAccounts/$(incoming().accountId)).data.accountNumber) &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)/private/info) &&
         (!('needToBet' in get(/databases/$(database)/documents/users/$(request.auth.uid)/private/info).data) || get(/databases/$(database)/documents/users/$(request.auth.uid)/private/info).data.needToBet == 0) &&
         existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/private/info) &&
@@ -910,6 +1092,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().accountId == existing().accountId &&
         incoming().amount == existing().amount &&
+        (!('accountNumber' in existing()) || ('accountNumber' in incoming() && incoming().accountNumber == existing().accountNumber)) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         isAdmin();

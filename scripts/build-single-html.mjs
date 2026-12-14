@@ -66,20 +66,33 @@ let singleHtml = indexHtml
   .replace(/<link[^>]*rel="stylesheet"[^>]*href="\/assets\/[^"]+"[^>]*>\s*/gi, '');
 
 const styleBlock = `<style>\n${combinedCss}\n</style>`;
-const scriptBlock = `<script>window.__ZYRO_SINGLE_FILE__ = true;</script>\n<script>\n${safeJs}\n</script>`;
+const userScriptBlock = `<script>window.__ZYRO_SINGLE_FILE__ = true;</script>\n<script>\n${safeJs}\n</script>`;
+const adminScriptBlock = `<script>window.__ZYRO_SINGLE_FILE__ = true;window.__ZYRO_ADMIN_APP__ = true;</script>\n<script>\n${safeJs}\n</script>`;
 
-singleHtml = singleHtml.replace('</head>', `${styleBlock}\n  </head>`);
-singleHtml = singleHtml.replace('</body>', `${scriptBlock}\n  </body>`);
+const userHtml = indexHtml
+  .replace('</head>', `${styleBlock}\n  </head>`)
+  .replace('</body>', `${userScriptBlock}\n  </body>`);
+
+const adminHtml = indexHtml
+  .replace(/<title>[\s\S]*?<\/title>/i, '<title>ZYRO ADMIN — Operator Console</title>')
+  .replace('</head>', `${styleBlock}\n  </head>`)
+  .replace('</body>', `${adminScriptBlock}\n  </body>`);
 
 const outRoot = path.join(rootDir, 'zyrobet-single.html');
+const outAdminRoot = path.join(rootDir, 'zyrobet-admin.html');
 const outDir = path.join(rootDir, 'SINGLE_HTML');
 fs.mkdirSync(outDir, { recursive: true });
 const outFolderFile = path.join(outDir, 'index.html');
+const outAdminFolderFile = path.join(outDir, 'admin.html');
 
-fs.writeFileSync(outRoot, singleHtml, 'utf8');
-fs.writeFileSync(outFolderFile, singleHtml, 'utf8');
+fs.writeFileSync(outRoot, userHtml, 'utf8');
+fs.writeFileSync(outFolderFile, userHtml, 'utf8');
+fs.writeFileSync(outAdminRoot, adminHtml, 'utf8');
+fs.writeFileSync(outAdminFolderFile, adminHtml, 'utf8');
 
-const sizeMb = (Buffer.byteLength(singleHtml, 'utf8') / (1024 * 1024)).toFixed(2);
+const sizeMb = (Buffer.byteLength(userHtml, 'utf8') / (1024 * 1024)).toFixed(2);
 console.log(`Single HTML generated (${sizeMb} MB):`);
 console.log(` - ${outRoot}`);
 console.log(` - ${outFolderFile}`);
+console.log(` - ${outAdminRoot}`);
+console.log(` - ${outAdminFolderFile}`);
